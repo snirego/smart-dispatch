@@ -80,7 +80,7 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
           <input ref={qRef} className="input q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. 21212 or 12 Main St, Towson MD" autoComplete="off" enterKeyHint="search" aria-describedby={error ? "search-err" : undefined} />
         </label>
         <label className="field">
-          <span>How long?</span>
+          <span title="How long the technician spends at the customer">Time at the job</span>
           <select className="input" value={duration} onChange={(e) => { const d = Number(e.target.value); setDuration(d); if (res) search(query, d); }} style={{ height: 56, fontSize: 17, fontWeight: 600 }}>
             {[...new Set([...DURATIONS, duration])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{fmtDuration(d).replace(" 00m", "h")}</option>)}
           </select>
