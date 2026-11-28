@@ -93,3 +93,21 @@ test("custom 3-hour windows are used", () => {
   const o = findOptions({ ...soloInput, jobs: [] as never, prefs, limit: 20 });
   for (const x of o) assert.ok([480, 660, 840].includes(x.windowStart));
 });
+
+test("a new stop goes where it fits on the map, even if a later customer is a minute past their window", () => {
+  const z = (s: string) => zipPlace(s)!;
+  const t = [{ id: "t", name: "Snir T", color: "#000", base: z("20879"), active: true, dayStart: 480, dayEnd: 1080, workDays: [1, 2, 3, 4, 5] }];
+  const mk = (id: string, zip: string, w: [number, number]) => ({ id, techId: "t", day: "2026-12-01", start: w[0], end: w[0] + 60, window: w, customer: id, place: z(zip), type: "x", source: "smart-dispatch" });
+  const js = [mk("Olney", "20832", [480, 600]), mk("WF", "21794", [480, 600]), mk("Ell", "21042", [600, 720]), mk("Mon", "21770", [720, 840])];
+  const o = findOptions({ techs: t as never, jobs: js as never, place: z("21075") as never, durationMin: 60, today: "2026-11-30", nowMin: 0, onlyDay: "2026-12-01" });
+  const order = o[0].route.filter((s) => s.kind !== "base").map((s) => s.customer ?? "new");
+  assert.deepEqual(order, ["Olney", "WF", "Ell", "new", "Mon"]);
+  assert.ok(o[0].warnings.some((w) => /Mon would be about/.test(w)));
+});
+
+test("re-planning a day never makes a customer later than they already are", () => {
+  for (const tch of techs) for (const d of new Set(jobs.map((j) => j.day))) {
+    const r = replanDay(tch, jobs.filter((j) => j.techId === tch.id && j.day === d));
+    if (r) assert.ok(r.after <= r.before + 0.5);
+  }
+});

@@ -1,5 +1,5 @@
 import { driveMin, miles } from "./geo";
-import { addDays, daysBetween, weekday } from "./time";
+import { addDays, daysBetween, fmtWindow, weekday } from "./time";
 import { companyWindows, type Win } from "./windows";
 import { DEFAULT_PREFS, type Job, type LatLng, type Place, type Prefs, type SlotOption, type Stop, type Tech } from "./types";
 
@@ -21,7 +21,15 @@ type Visit = {
   cur?: number;
 };
 
-type Plan = { order: Visit[]; arrive: number[]; drive: number };
+type Plan = { order: Visit[]; arrive: number[]; drive: number; late: number; cost: number };
+
+/**
+ * Existing customers may be reached a few minutes after their window ends when that is the
+ * only way to fit a new job well. It costs score and the office is told who would be late.
+ */
+const GRACE = 10;
+const LATE_COST = 4; // one minute late is "worth" four minutes of driving
+const lateOf = (v: Visit, a: number) => (v.isNew || !v.pw ? 0 : Math.max(0, a - v.pw[1]));
 
 /** Minutes the technician sits waiting between jobs (not before the first one: they just leave later). */
 function idleOf(base: LatLng, plan: Plan): number {
@@ -51,25 +59,26 @@ export function promisedWindow(job: Job, windows: Win[]): [number, number] {
 function toVisit(job: Job, windows: Win[]): Visit | null {
   if (!job.place) return null;
   const [ws, we] = promisedWindow(job, windows);
-  return { id: job.id, label: job.place.label, customer: job.customer, pt: job.place, ws, we, pw: [ws, we], dur: Math.max(15, job.end - job.start), planned: job.start };
+  return { id: job.id, label: job.place.label, customer: job.customer, pt: job.place, ws, we: we + GRACE, pw: [ws, we], dur: Math.max(15, job.end - job.start), planned: job.start };
 }
 
 /** Simulate a fixed visiting order. Returns null if any arrival misses its window. */
 function simulate(base: LatLng, order: Visit[], dayStart: number, dayEnd: number): Plan | null {
-  let t = dayStart, at: LatLng = base, drive = 0;
+  let t = dayStart, at: LatLng = base, drive = 0, late = 0;
   const arrive: number[] = [];
   for (const v of order) {
     const d = driveMin(at, v.pt);
     drive += d;
     const a = Math.max(v.planned ?? v.ws, t + d);
     if (a > v.we) return null;
+    late += lateOf(v, a);
     arrive.push(a);
     t = a + v.dur;
     at = v.pt;
   }
   if (order.some((v) => v.isNew) && t > dayEnd + 30) return null;
   drive += driveMin(at, base);
-  return { order, arrive, drive };
+  return { order, arrive, drive, late, cost: drive + LATE_COST * late };
 }
 
 /**
@@ -86,12 +95,13 @@ function bestOrder(base: LatLng, visits: Visit[], dayStart: number, dayEnd: numb
   const arr: number[] = [];
   const sorted = [...visits].sort((a, b) => a.ws - b.ws || a.we - b.we);
 
-  const go = (t: number, at: LatLng, drive: number) => {
+  const go = (t: number, at: LatLng, drive: number, late: number) => {
     if (++nodes > SEARCH_BUDGET) return;
-    if (best && drive + (order.length ? 0 : 0) >= best.drive) return;
+    if (best && drive + LATE_COST * late >= best.cost) return;
     if (order.length === n) {
       const total = drive + driveMin(at, base);
-      if ((t <= dayEnd + 30 || !order.some((v) => v.isNew)) && (!best || total < best.drive - 0.01)) best = { order: [...order], arrive: [...arr], drive: total };
+      const cost = total + LATE_COST * late;
+      if ((t <= dayEnd + 30 || !order.some((v) => v.isNew)) && (!best || cost < best.cost - 0.01)) best = { order: [...order], arrive: [...arr], drive: total, late, cost };
       return;
     }
     // Prune: some remaining visit already can't be reached in time.
@@ -104,11 +114,11 @@ function bestOrder(base: LatLng, visits: Visit[], dayStart: number, dayEnd: numb
       const a = Math.max(v.planned ?? v.ws, t + d);
       if (a > v.we) continue;
       used[i] = true; order.push(v); arr.push(a);
-      go(a + v.dur, v.pt, drive + d);
+      go(a + v.dur, v.pt, drive + d, late + lateOf(v, a));
       used[i] = false; order.pop(); arr.pop();
     }
   };
-  go(dayStart, base, 0);
+  go(dayStart, base, 0, 0);
   return best;
 }
 
@@ -119,20 +129,21 @@ function bestOrder(base: LatLng, visits: Visit[], dayStart: number, dayEnd: numb
  */
 function currentPlan(base: LatLng, visits: Visit[], dayStart: number, dayEnd: number): Plan {
   const order = [...visits].sort((a, b) => (a.planned ?? a.ws) - (b.planned ?? b.ws));
-  let t = dayStart, at: LatLng = base, drive = 0;
+  let t = dayStart, at: LatLng = base, drive = 0, late = 0;
   const arrive: number[] = [];
   for (const v of order) {
     const d = driveMin(at, v.pt);
     drive += d;
     const a = Math.max(v.planned ?? v.ws, t + d);
     if (a > v.we) v.we = a;
+    late += lateOf(v, a);
     v.cur = a;
     arrive.push(a);
     t = a + v.dur;
     at = v.pt;
   }
   if (order.length) drive += driveMin(at, base);
-  return { order, arrive, drive };
+  return { order, arrive, drive, late, cost: drive + LATE_COST * late };
 }
 
 function stops(tech: Tech, plan: Plan): Stop[] {
@@ -273,7 +284,7 @@ export function findOptions(input: FindInput): Option[] {
         const ordered = before.order;
         for (let p = 0; p <= ordered.length; p++) {
           const trial = simulate(tech.base, [...ordered.slice(0, p), nv, ...ordered.slice(p)], tech.dayStart, tech.dayEnd);
-          if (trial && (!seed || trial.drive < seed.drive)) seed = trial;
+          if (trial && (!seed || trial.cost < seed.cost)) seed = trial;
         }
         // 2) Re-plan the whole day: reorder stops if that drives less, keeping every
         //    customer inside the arrival window they were promised.
@@ -295,14 +306,30 @@ export function findOptions(input: FindInput): Option[] {
         // Arriving late in the window is fine; leaving a technician idle for hours is not.
         const idle = Math.max(0, idleOf(tech.base, plan) - idleBefore);
         const soft = softPenalty(prefs, tech, plan, place, dayJobs.length + 1, before.drive, tech.name.split(" ")[0]);
-        let match = 100 - added * W.drive - daysOut * W.day - Math.min(25, idle * 0.1) - changes.length * 1.5 - soft.pen;
+        // Anyone this booking would make a little late for their promised window.
+        const lateNotes: string[] = [];
+        plan.order.forEach((v, idx) => {
+          const was = v.cur != null ? lateOf(v, v.cur) : 0;
+          const now = lateOf(v, plan.arrive[idx]);
+          if (now - was >= 1) lateNotes.push(`${v.customer ?? "A customer"} would be about ${Math.round(now)} min after their ${fmtWindow(v.pw![0], v.pw![1])} window`);
+        });
+        const lateAdded = Math.max(0, plan.late - before.late);
+        // If geography alone says this stop belongs earlier in the day, say why it can't go there.
+        if (before.order.length) {
+          const pts = [tech.base, ...before.order.map((v) => v.pt), tech.base];
+          let geo = Infinity;
+          for (let p = 1; p < pts.length; p++) geo = Math.min(geo, driveMin(pts[p - 1], place) + driveMin(place, pts[p]) - driveMin(pts[p - 1], pts[p]));
+          const extra = added - Math.max(0, geo);
+          if (extra >= 15) lateNotes.push(`Fitting it in earlier would save about ${Math.round(extra)} min of driving, but other customers would miss their windows`);
+        }
+        let match = 100 - added * W.drive - daysOut * W.day - Math.min(25, idle * 0.1) - changes.length * 1.5 - soft.pen - lateAdded * 1.5;
         match = Math.round(Math.max(3, Math.min(99, match)));
 
         all.push({
           techId: tech.id, techName: tech.name, techColor: tech.color, day, windowStart: ws, windowEnd: we, arrive,
           match, addedDriveMin: Math.round(added), dayDriveMin: Math.round(plan.drive), jobsThatDay: dayJobs.length,
           reason: reasonFor(tech, plan, place, added, dayJobs.length),
-          route: stops(tech, plan), changes, warnings: soft.notes,
+          route: stops(tech, plan), changes, warnings: [...lateNotes, ...soft.notes],
         });
       }
     }
@@ -356,7 +383,9 @@ export function replanDay(tech: Tech, jobs: Job[], windows: Win[] = []): { befor
   if (!tech.base) return null;
   const visits = jobs.map((j) => toVisit(j, windows)).filter((v): v is Visit => !!v);
   const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd);
-  const plan = bestOrder(tech.base, visits, tech.dayStart, tech.dayEnd, before) ?? before;
+  let plan = bestOrder(tech.base, visits, tech.dayStart, tech.dayEnd, before) ?? before;
+  // Re-planning on its own never makes anyone later for their window than they already are.
+  if (plan.late > before.late + 0.5) plan = before;
   const changes: TimeChange[] = [];
   plan.order.forEach((v, idx) => {
     const to = Math.round(plan.arrive[idx] / 5) * 5;
