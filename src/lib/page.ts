@@ -10,10 +10,11 @@ export async function pageWorkspace() {
   return ws;
 }
 
-export type ShellInfo = { isDemo: boolean; hasAccount: boolean; crm: string; company: string; newSubs: number };
+export type ShellInfo = { isDemo: boolean; hasAccount: boolean; crm: string; company: string; newSubs: number; toTell: number };
 
 export async function shellInfo(ws: Workspace): Promise<ShellInfo> {
   const sql = await db();
   const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from sub_leads where ws_id = ${ws.id} and status = 'new'`;
-  return { isDemo: ws.isDemo, hasAccount: !!ws.accountId, crm: ws.crm === "workiz" ? "Workiz" : "", company: ws.company, newSubs: n };
+  const [{ t }] = await sql<{ t: number }[]>`select count(*)::int as t from customer_updates where ws_id = ${ws.id} and done_at is null`;
+  return { isDemo: ws.isDemo, hasAccount: !!ws.accountId, crm: ws.crm === "workiz" ? "Workiz" : "", company: ws.company, newSubs: n, toTell: t };
 }

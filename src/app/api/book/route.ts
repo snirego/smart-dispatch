@@ -4,7 +4,7 @@ import { findOptions } from "@/lib/engine";
 import { fmtDay, fmtWindow } from "@/lib/time";
 import type { Place } from "@/lib/types";
 import { parseAvail } from "@/lib/avail";
-import { saveDayPlan } from "@/lib/workspace";
+import { noteCustomerUpdate, saveDayPlan } from "@/lib/workspace";
 
 type Body = {
   opId?: string;
@@ -51,6 +51,8 @@ export const POST = handle(async (req: Request) => {
     const prev = snap.techs.find((t) => t.id === moving.techId);
     jobId = moving.id;
     ({ warnings } = await snap.adapter.moveJob(moving.id, { techExtId: tech.extId, techName: tech.name, prevTechExtId: prev?.extId ?? null, prevTechName: prev?.name, day: opt.day, start, end, window }));
+    const was = moving.window ?? [moving.start, moving.end];
+    await noteCustomerUpdate(ws.id, { jobId: moving.id, customer: moving.customer, phone: moving.phone, techName: tech.name, old: { day: moving.day, start: was[0], end: was[1] }, now: { day: opt.day, start: window[0], end: window[1] } });
   } else {
     ({ id: jobId, warnings } = await snap.adapter.createJob({
       techExtId: tech.extId, techName: tech.name, day: opt.day, start, end, window,

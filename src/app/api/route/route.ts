@@ -3,7 +3,7 @@ import { snapshot } from "@/lib/data";
 import { checkOrder, type PlanStop } from "@/lib/dayplan";
 import { companyWindows, promisedWindow, replanDay } from "@/lib/engine";
 import { addDays } from "@/lib/time";
-import { saveDayPlan } from "@/lib/workspace";
+import { noteCustomerUpdate, saveDayPlan } from "@/lib/workspace";
 
 const isDay = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
 
@@ -73,6 +73,7 @@ export const POST = handle(async (req: Request) => {
     if (Math.abs(start - j.start) < 5 && !winChanged) continue;
     const r = await snap.adapter.moveJob(j.id, { techExtId: tech.extId, techName: tech.name, prevTechExtId: tech.extId, prevTechName: tech.name, day: b.day, start, end: start + (j.end - j.start), window: w });
     warnings.push(...r.warnings);
+    if (winChanged && j.window) await noteCustomerUpdate(ws.id, { jobId: j.id, customer: j.customer, phone: j.phone, techName: tech.name, old: { day: b.day, start: j.window[0], end: j.window[1] }, now: { day: b.day, start: w[0], end: w[1] } });
     changed++;
   }
   await saveDayPlan(ws.id, tech.id, b.day, b.lock === false ? null : order);

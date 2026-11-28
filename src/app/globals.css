@@ -508,3 +508,11 @@ textarea.input { resize: vertical; min-height: 70px; }
 .planner-better > div { display: grid; gap: 2px; }
 .planner-better b { color: var(--accent); }
 .planner-better .btn { white-space: nowrap; flex-shrink: 0; }
+.warm-note { background: var(--warm-soft); color: var(--ink); border-color: var(--warm-line); }
+.totell { padding: 4px 0; border: 1.5px solid var(--warm-line); background: color-mix(in srgb, var(--warm-soft) 55%, var(--surface)); }
+.totell__head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; padding: 12px 18px; }
+.totell__head b { color: var(--warm); font-size: 15.5px; }
+.totell__row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; padding: 12px 18px; border-top: 1px solid var(--warm-line); }
+.totell__row .msg-act { min-width: 0; }
+.totell__row s { text-decoration-thickness: 1px; }
+.late-note .link { font-size: inherit; color: var(--bad); }

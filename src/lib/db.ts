@@ -113,6 +113,20 @@ create table if not exists notices (
   sent_at timestamptz not null default now(),
   primary key (ws_id, job_id, day)
 );
+
+-- A customer whose appointment changed and who still has to be told. Stays until the office marks it done.
+create table if not exists customer_updates (
+  ws_id uuid not null references workspaces(id) on delete cascade,
+  job_id text not null,
+  customer text not null,
+  phone text,
+  tech_name text,
+  old_day text, old_start int, old_end int,
+  new_day text not null, new_start int not null, new_end int not null,
+  created_at timestamptz not null default now(),
+  done_at timestamptz,
+  primary key (ws_id, job_id)
+);
 `;
 
 /** Shared connection, schema created on first use (idempotent). */

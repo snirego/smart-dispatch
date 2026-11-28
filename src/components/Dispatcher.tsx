@@ -1,4 +1,5 @@
 "use client";
+import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -321,6 +322,8 @@ function SubForm({ place, reason, onDone }: { place: Place; reason: string; onDo
 
 function Success({ booked, crm, isDemo, onNext, moving }: { booked: Booked; crm: string; isDemo: boolean; onNext: () => void; moving: boolean }) {
   const o = booked.option;
+  const router = useRouter();
+  useEffect(() => { if (moving) router.refresh(); }, [moving, router]);
   return (
     <div className="card success" role="status">
       <div className="tick" aria-hidden>✓</div>
@@ -328,6 +331,7 @@ function Success({ booked, crm, isDemo, onNext, moving }: { booked: Booked; crm:
       <p style={{ fontSize: 19 }}>{booked.summary}</p>
       {!booked.sub && <p className="muted">{isDemo ? "Saved in the demo calendar." : crm ? `It's in ${crm} now.` : "It's on the calendar."}{booked.reordered ? ` The route that day was re-planned around it (${booked.reordered} stop${booked.reordered > 1 ? "s" : ""} re-ordered, all still inside their windows).` : ""}</p>}
       {booked.sub && <p className="muted">You'll find it on the <Link href="/subcontractors">Sub-contractors</Link> page{crm ? `, and in ${crm} as a lead` : ""}, ready to send or export.</p>}
+      {moving && !booked.sub && <p className="note warm-note"><b>Let the customer know.</b> They're on the <Link href="/messages">Texts</Link> page with a ready message, and stay there until you mark them as told.</p>}
       {booked.warnings.map((w) => <p key={w} className="note">{w}</p>)}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }}>
         <button className="btn big" onClick={onNext} autoFocus>Next call</button>

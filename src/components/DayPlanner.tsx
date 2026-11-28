@@ -132,8 +132,9 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
     setBusy(true);
     try {
       const r = await api<{ changed: number; warnings: string[] }>("/api/route", { body: { techId: data.tech.id, day: data.day, order, windows: wins, lock } });
-      setToast(r.changed ? `Saved. ${r.changed} appointment time${r.changed > 1 ? "s" : ""} updated.` : "Saved.");
-      await load();
+      const told = Object.keys(wins).length;
+      setToast(told ? `Saved. ${told} customer${told > 1 ? "s" : ""} to tell about the new window (see Texts).` : r.changed ? `Saved. ${r.changed} appointment time${r.changed > 1 ? "s" : ""} updated.` : "Saved.");
+      await load(); router.refresh();
     } catch (e) { setToast((e as Error).message); } finally { setBusy(false); }
   };
 
@@ -206,7 +207,7 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
                 <SortableContext items={order} strategy={verticalListSortingStrategy}>
                   {stops.map((s, i) => (
-                    <StopRow key={s.id} job={byId.get(s.id)!} n={i + 1} win={s.window} c={check!.stops[i]} options={winOptions(s.window)}
+                    <StopRow key={s.id} job={byId.get(s.id)!} n={i + 1} day={data.day} win={s.window} c={check!.stops[i]} options={winOptions(s.window)}
                       onWindow={(v) => { const [a, b] = v.split("-").map(Number); const orig = byId.get(s.id)!.window; setWins((w) => { const n = { ...w }; if (orig[0] === a && orig[1] === b) delete n[s.id]; else n[s.id] = [a, b]; return n; }); }}
                       changed={!!wins[s.id]} />
                   ))}
@@ -244,7 +245,7 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
   );
 }
 
-function StopRow({ job, n, win, c, options, onWindow, changed }: { job: PJob; n: number; win: [number, number]; c: StopCheck; options: { value: string; label: string }[]; onWindow: (v: string) => void; changed: boolean }) {
+function StopRow({ job, n, day, win, c, options, onWindow, changed }: { job: PJob; n: number; day: string; win: [number, number]; c: StopCheck; options: { value: string; label: string }[]; onWindow: (v: string) => void; changed: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: job.id });
   const style = { transform: CSS.Transform.toString(transform), transition };
   const late = c.late > GRACE;
@@ -257,7 +258,7 @@ function StopRow({ job, n, win, c, options, onWindow, changed }: { job: PJob; n:
       <span className="dot">{n}</span>
       <span className="stop-name">
         <b>{job.customer}</b> · {job.label.split(",")[0]}
-        {late ? <small className="late-note">About {Math.round(c.late)} min after their window</small>
+        {late ? <small className="late-note">About {Math.round(c.late)} min after their window · <Link className="link" href={`/dispatch?move=${encodeURIComponent(job.id)}&q=${encodeURIComponent(job.label)}&d=${job.dur}&c=${encodeURIComponent(job.customer)}`}>Reschedule</Link></small>
           : bitLate ? <small className="late-note soft">A few minutes after their window (OK)</small>
           : <small className="eta">Arrives about {fmtTime(c.arrive)}, done by {fmtTime(c.leave)}{c.wait >= 20 ? ` · waits ${Math.round(c.wait)} min for the window` : ""}</small>}
       </span>

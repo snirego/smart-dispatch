@@ -10,6 +10,7 @@ type Stop = {
   promised: [number, number] | null; narrow: [number, number]; late: boolean;
   sent: { start: number; end: number; at: string } | null;
 };
+type Update = { jobId: string; customer: string; phone: string | null; techName: string | null; old: { day: string; start: number; end: number } | null; now: { day: string; start: number; end: number } };
 type Data = { day: string; today: string; company: string; text: string; len: number; techs: Tech[] };
 type Tech = { id: string; name: string; color: string; phone: string | null; stops: Stop[] };
 
@@ -40,6 +41,53 @@ function techList(d: Data, t: Tech) {
     return s.phone ? `${head}\nTap to text: ${waLink(s.phone, fill(d.text, d, t.name, s))}` : `${head}\n(no phone number)`;
   });
   return `Hi ${first(t.name)}, here are your customers ${when}. Tap each link to send them their arrival time on WhatsApp:\n\n${lines.join("\n\n")}`;
+}
+
+function dayWord(today: string, day: string, on = true) {
+  const ahead = daysBetween(today, day);
+  return ahead === 0 ? "today" : ahead === 1 ? "tomorrow" : `${on ? "on " : ""}${fmtDay(day, true)}`;
+}
+
+/** Customers whose appointment changed. Stays on screen until the office marks each one as told. */
+function ToTell({ today, company, onToast }: { today: string; company: string; onToast: (t: string) => void }) {
+  const router = useRouter();
+  const [list, setList] = useState<Update[] | null>(null);
+  const load = useCallback(async () => { try { setList((await api<{ updates: Update[] }>("/api/updates")).updates); } catch { setList([]); } }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!list?.length) return null;
+  const done = async (u: Update) => {
+    setList((l) => l && l.filter((x) => x.jobId !== u.jobId));
+    try { await api("/api/updates", { body: { jobId: u.jobId, done: true } }); router.refresh(); onToast(`${first(u.customer)} is marked as told.`); } catch (e) { onToast((e as Error).message); load(); }
+  };
+  return (
+    <div className="card totell" role="region" aria-label="Customers to tell about a change">
+      <div className="totell__head"><b>Tell {list.length === 1 ? "this customer" : `these ${list.length} customers`} about the change</b><span className="muted small">Stays here until you mark each one as told.</span></div>
+      {list.map((u) => {
+        const text = `Hi ${first(u.customer)}, this is ${company}. Your appointment has moved to ${dayWord(today, u.now.day)} between ${fmtWindow(u.now.start, u.now.end)}. Reply to this message if that doesn't work for you.`.replace(/(\w)\.\.(\s|$)/g, "$1.$2");
+        return (
+          <div key={u.jobId} className="totell__row">
+            <div className="msg-who">
+              <b>{u.customer}</b>
+              <span className="small">
+                {u.old ? <><s className="muted">{fmtDay(u.old.day)} {fmtWindow(u.old.start, u.old.end)}</s> → </> : null}
+                <b>{fmtDay(u.now.day)} {fmtWindow(u.now.start, u.now.end)}</b>{u.techName ? <span className="muted"> · {first(u.techName)}</span> : null}
+              </span>
+            </div>
+            <div className="msg-act">
+              {u.phone ? (
+                <>
+                  <a className="btn ghost small" href={`tel:${u.phone}`}>Call</a>
+                  <a className="btn ghost small" href={`sms:${u.phone.replace(/[^\d+]/g, "")}?&body=${encodeURIComponent(text)}`}>Text</a>
+                  <a className="btn ghost small" href={waLink(u.phone, text)} target="_blank" rel="noopener noreferrer">WhatsApp</a>
+                </>
+              ) : <span className="muted small">No phone number</span>}
+              <button className="btn small" onClick={() => done(u)}>Mark as told</button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function Messages({ day }: { day: string }) {
@@ -103,6 +151,8 @@ export default function Messages({ day }: { day: string }) {
           <button onClick={() => go(addDays(data.day, 1))} aria-label="Next day">›</button>
         </div>
       </div>
+
+      <ToTell today={data.today} company={data.company} onToast={setToast} />
 
       <div className="msgs-sum">
         {total === 0 ? <span>No appointments this day.</span> : (

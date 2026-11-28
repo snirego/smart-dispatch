@@ -153,3 +153,46 @@ export async function saveNotice(wsId: string, jobId: string, day: string, win: 
     insert into notices (ws_id, job_id, day, win_start, win_end) values (${wsId}, ${jobId}, ${day}, ${win[0]}, ${win[1]})
     on conflict (ws_id, job_id, day) do update set win_start = excluded.win_start, win_end = excluded.win_end, sent_at = now()`;
 }
+
+export type CustomerUpdate = {
+  jobId: string; customer: string; phone: string | null; techName: string | null;
+  old: { day: string; start: number; end: number } | null; now: { day: string; start: number; end: number }; createdAt: string;
+};
+
+/**
+ * Remember that a customer's appointment changed and they must be told. If they already had an
+ * open reminder, keep the time they were originally told, so the office sees "was -> now".
+ */
+export async function noteCustomerUpdate(wsId: string, u: { jobId: string; customer: string; phone?: string | null; techName?: string | null; old: { day: string; start: number; end: number } | null; now: { day: string; start: number; end: number } }) {
+  const sql = await db();
+  if (u.old && u.old.day === u.now.day && u.old.start === u.now.start && u.old.end === u.now.end) return;
+  await sql`
+    insert into customer_updates (ws_id, job_id, customer, phone, tech_name, old_day, old_start, old_end, new_day, new_start, new_end)
+    values (${wsId}, ${u.jobId}, ${u.customer}, ${u.phone ?? null}, ${u.techName ?? null}, ${u.old?.day ?? null}, ${u.old?.start ?? null}, ${u.old?.end ?? null}, ${u.now.day}, ${u.now.start}, ${u.now.end})
+    on conflict (ws_id, job_id) do update set
+      customer = excluded.customer, phone = excluded.phone, tech_name = excluded.tech_name,
+      old_day = case when customer_updates.done_at is null then customer_updates.old_day else excluded.old_day end,
+      old_start = case when customer_updates.done_at is null then customer_updates.old_start else excluded.old_start end,
+      old_end = case when customer_updates.done_at is null then customer_updates.old_end else excluded.old_end end,
+      new_day = excluded.new_day, new_start = excluded.new_start, new_end = excluded.new_end,
+      created_at = now(), done_at = null`;
+  // Moved back to what they were told: nothing to tell.
+  await sql`update customer_updates set done_at = now() where ws_id = ${wsId} and job_id = ${u.jobId} and done_at is null
+    and old_day = new_day and old_start = new_start and old_end = new_end`;
+}
+
+export async function openCustomerUpdates(wsId: string): Promise<CustomerUpdate[]> {
+  const sql = await db();
+  const rows = await sql<{ job_id: string; customer: string; phone: string | null; tech_name: string | null; old_day: string | null; old_start: number | null; old_end: number | null; new_day: string; new_start: number; new_end: number; created_at: Date }[]>`
+    select * from customer_updates where ws_id = ${wsId} and done_at is null order by new_day, new_start`;
+  return rows.map((r) => ({
+    jobId: r.job_id, customer: r.customer, phone: r.phone, techName: r.tech_name,
+    old: r.old_day != null && r.old_start != null && r.old_end != null ? { day: r.old_day, start: r.old_start, end: r.old_end } : null,
+    now: { day: r.new_day, start: r.new_start, end: r.new_end }, createdAt: new Date(r.created_at).toISOString(),
+  }));
+}
+
+export async function markCustomerUpdated(wsId: string, jobId: string, done: boolean) {
+  const sql = await db();
+  await sql`update customer_updates set done_at = ${done ? sql`now()` : null} where ws_id = ${wsId} and job_id = ${jobId}`;
+}
