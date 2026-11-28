@@ -33,12 +33,17 @@ const LATE_COST = 4; // one minute late is "worth" four minutes of driving
 const lateOf = (v: Visit, a: number) => (v.isNew || !v.pw ? 0 : Math.max(0, a - v.pw[1]));
 
 /** Minutes the technician sits waiting between jobs (not before the first one: they just leave later). */
-function idleOf(base: LatLng, plan: Plan): number {
+/**
+ * Dead time: waiting between jobs that is too short to fit another call into. A long gap is
+ * not wasted (the office can still book someone there), so it only counts a little.
+ */
+function idleOf(base: LatLng, plan: Plan, fillable = 120): number {
   let idle = 0;
   for (let i = 1; i < plan.order.length; i++) {
     const prev = plan.order[i - 1];
     const ready = plan.arrive[i - 1] + prev.dur + driveMin(prev.pt, plan.order[i].pt);
-    idle += Math.max(0, plan.arrive[i] - ready);
+    const gap = Math.max(0, plan.arrive[i] - ready);
+    idle += gap >= fillable ? 15 : gap;
   }
   return idle;
 }
@@ -279,7 +284,7 @@ export function findOptions(input: FindInput): Option[] {
       const lockedOrder = input.locked?.get(`${tech.id}|${day}`);
       if (lockedOrder) visits.sort((x, y) => (lockedOrder.indexOf(x.id) + 1 || 999) - (lockedOrder.indexOf(y.id) + 1 || 999));
       const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd, !!lockedOrder);
-      const idleBefore = idleOf(tech.base, before);
+      const idleBefore = idleOf(tech.base, before, durationMin + 60);
 
       let loopWin: [number, number] | null = null;
       if (visits.length >= 2 && visits.length <= 9) {
@@ -314,7 +319,7 @@ export function findOptions(input: FindInput): Option[] {
         const daysOut = daysBetween(today, day);
         // Time the technician would sit and wait between jobs because of this booking.
         // Arriving late in the window is fine; leaving a technician idle for hours is not.
-        const idle = Math.max(0, idleOf(tech.base, plan) - idleBefore);
+        const idle = Math.max(0, idleOf(tech.base, plan, durationMin + 60) - idleBefore);
         const soft = softPenalty(prefs, tech, plan, place, dayJobs.length + 1, before.drive, tech.name.split(" ")[0]);
         // Anyone this booking would make a little late for their promised window.
         const lateNotes: string[] = [];
@@ -345,7 +350,11 @@ export function findOptions(input: FindInput): Option[] {
           const gap = Math.max(0, loopWin[0] - we, ws - loopWin[1]);
           shape = Math.min(10, gap / 20);
         }
-        let match = 100 - shape - added * W.drive - daysOut * W.day - Math.min(25, idle * 0.1) - changes.length * 1.5 - soft.pen - lateAdded * 1.5;
+        // Coming home after the end of the working day costs a little per minute.
+        const lastI = plan.order.length - 1;
+        const back = lastI >= 0 ? plan.arrive[lastI] + plan.order[lastI].dur + driveMin(plan.order[lastI].pt, tech.base) : tech.dayStart;
+        const overtime = Math.max(0, back - tech.dayEnd);
+        let match = 100 - overtime * 0.3 - shape - added * W.drive - daysOut * W.day - Math.min(25, idle * 0.1) - changes.length * 1.5 - soft.pen - lateAdded * 1.5;
         match = Math.round(Math.max(3, Math.min(99, match)));
 
         all.push({
@@ -366,10 +375,10 @@ export function findOptions(input: FindInput): Option[] {
   const out: Option[] = [];
   const seen = new Set<string>();
   for (const o of all) {
-    // Offer variety: at most two windows for the same technician on the same day.
+    // Offer variety: at most three windows for the same technician on the same day.
     const key = `${o.techId}|${o.day}`;
     const n = out.filter((x) => `${x.techId}|${x.day}` === key).length;
-    if (n >= 2 || seen.has(`${key}|${o.windowStart}`)) continue;
+    if (n >= 3 || seen.has(`${key}|${o.windowStart}`)) continue;
     seen.add(`${key}|${o.windowStart}`);
     out.push(o);
     if (out.length >= limit) break;
