@@ -27,6 +27,7 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
 }) {
   const [query, setQuery] = useState(move?.q ?? "");
   const [duration, setDuration] = useState(move?.duration ?? defaultDuration);
+  const [showDur, setShowDur] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [res, setRes] = useState<Result | null>(null);
@@ -79,13 +80,18 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
           <span>Customer's zip code or address</span>
           <input ref={qRef} className="input q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. 21212 or 12 Main St, Towson MD" autoComplete="off" enterKeyHint="search" aria-describedby={error ? "search-err" : undefined} />
         </label>
-        <label className="field">
-          <span title="How long the technician spends at the customer">Time at the job</span>
-          <select className="input" value={duration} onChange={(e) => { const d = Number(e.target.value); setDuration(d); if (res) search(query, d); }} style={{ height: 56, fontSize: 17, fontWeight: 600 }}>
-            {[...new Set([...DURATIONS, duration])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{fmtDuration(d).replace(" 00m", "h")}</option>)}
-          </select>
-        </label>
         <button className="btn big" disabled={busy} style={{ height: 56 }}>{busy ? <><span className="spin" />Checking routes</> : "Find the best time"}</button>
+        <div className="dur">
+          {showDur ? (
+            <label>Time at the job:{" "}
+              <select className="input" autoFocus value={duration} onChange={(e) => { const d = Number(e.target.value); setDuration(d); if (res) search(query, d); }}>
+                {[...new Set([...DURATIONS, duration])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{fmtDuration(d).replace(" 00m", "")}</option>)}
+              </select>
+            </label>
+          ) : (
+            <span>Job takes {fmtDuration(duration).replace(" 00m", "")} · <button type="button" className="link" onClick={() => setShowDur(true)}>Change</button></span>
+          )}
+        </div>
         {tryZips.length > 0 && !res && (
           <div className="tries"><span>Try a Maryland zip:</span>{tryZips.map((z) => <button type="button" key={z} onClick={() => { setQuery(z); search(z); }}>{z}</button>)}</div>
         )}

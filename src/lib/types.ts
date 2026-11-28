@@ -102,7 +102,7 @@ export type Prefs = {
 
 export const DEFAULT_PREFS: Prefs = {
   legLimit: 45, legUnit: "min", jobsPerDay: 5, dayDriveLimit: 240, radius: 60, distUnit: "mi", windowLen: 120,
-  duration: 90, horizonDays: 14, subBelow: 40, priority: "balanced", dayStart: 480, dayEnd: 1080, workDays: [1, 2, 3, 4, 5],
+  duration: 60, horizonDays: 14, subBelow: 40, priority: "balanced", dayStart: 480, dayEnd: 1080, workDays: [1, 2, 3, 4, 5],
 };
 
 export type SubLeadStatus = "new" | "sent" | "done";
