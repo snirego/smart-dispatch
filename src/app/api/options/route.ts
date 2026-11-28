@@ -2,10 +2,12 @@ import { HttpError, clean, handle, json, readJson, requireWorkspace } from "@/li
 import { snapshot } from "@/lib/data";
 import { findOptions } from "@/lib/engine";
 import { geocode } from "@/lib/geo";
+import { parseAvail } from "@/lib/avail";
 
 export const POST = handle(async (req: Request) => {
   const ws = await requireWorkspace();
-  const body = await readJson<{ query?: string; duration?: number; rescheduleJobId?: string }>(req);
+  const body = await readJson<{ query?: string; duration?: number; rescheduleJobId?: string; avail?: [number, number] | null }>(req);
+  const avail = parseAvail(body.avail);
   const query = clean(body.query, 200);
   if (!query) throw new HttpError(400, "Type the customer's zip code or address.");
   const place = await geocode(query);
@@ -21,14 +23,14 @@ export const POST = handle(async (req: Request) => {
 
   const options = findOptions({
     techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin,
-    prefs: snap.prefs, excludeJobId: moving?.id, limit: 6,
+    prefs: snap.prefs, excludeJobId: moving?.id, limit: 6, avail,
   });
   const best = options[0];
   const sub = !best
-    ? { suggested: true, reason: `No technician has room in the next ${snap.prefs.horizonDays} days.` }
+    ? { suggested: true, reason: avail ? `No technician can come while the customer is home in the next ${snap.prefs.horizonDays} days.` : `No technician has room in the next ${snap.prefs.horizonDays} days.` }
     : best.match < snap.prefs.subBelow
       ? { suggested: true, reason: `The best fit is only ${best.match}%: ${best.warnings[0] ?? "it's far from everyone's routes"}.` }
       : { suggested: false, reason: best ? `Sent by the office. Best fit was ${best.match}%.` : "" };
 
-  return json({ place, duration, options, sub, moving: moving ? { id: moving.id, customer: moving.customer, techId: moving.techId, day: moving.day, start: moving.start } : null });
+  return json({ place, duration, avail, options, sub, moving: moving ? { id: moving.id, customer: moving.customer, techId: moving.techId, day: moving.day, start: moving.start } : null });
 });

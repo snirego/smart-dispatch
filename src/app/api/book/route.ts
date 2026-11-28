@@ -3,11 +3,12 @@ import { snapshot } from "@/lib/data";
 import { findOptions } from "@/lib/engine";
 import { fmtDay, fmtWindow } from "@/lib/time";
 import type { Place } from "@/lib/types";
+import { parseAvail } from "@/lib/avail";
 
 type Body = {
   opId?: string;
   techId?: string; day?: string; windowStart?: number; duration?: number;
-  place?: Place; jobType?: string; rescheduleJobId?: string;
+  place?: Place; jobType?: string; rescheduleJobId?: string; avail?: [number, number] | null;
   customer?: { name?: string; phone?: string; email?: string; address?: string; notes?: string };
 };
 
@@ -37,7 +38,7 @@ export const POST = handle(async (req: Request) => {
   const moving = isMove ? snap.jobs.find((j) => j.id === b.rescheduleJobId) : undefined;
   if (isMove && !moving) throw new HttpError(404, "We couldn't find that appointment anymore.");
 
-  const base = { techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin, prefs: snap.prefs, excludeJobId: moving?.id };
+  const base = { techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin, prefs: snap.prefs, excludeJobId: moving?.id, avail: parseAvail(b.avail) };
   const opt = findOptions({ ...base, onlyTechId: tech.id, onlyDay: b.day, limit: 50 }).find((o) => o.windowStart === Number(b.windowStart));
   if (!opt) throw new HttpError(409, "That time was just taken. Here are the best times now.", { options: findOptions({ ...base, limit: 6 }) });
 

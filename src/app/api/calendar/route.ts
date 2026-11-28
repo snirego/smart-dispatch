@@ -1,6 +1,6 @@
 import { handle, json, requireWorkspace } from "@/lib/api";
 import { snapshot } from "@/lib/data";
-import { replanDay } from "@/lib/engine";
+import { companyWindows, replanDay } from "@/lib/engine";
 import { addDays, nowInTz, weekStart, weekday } from "@/lib/time";
 
 export const GET = handle(async (req: Request) => {
@@ -19,7 +19,7 @@ export const GET = handle(async (req: Request) => {
   for (const t of snap.techs) for (const d of days) {
     const mine = snap.jobs.filter((j) => j.techId === t.id && j.day === d && j.place);
     if (!mine.length) continue;
-    const r = replanDay(t, mine, snap.prefs.windowLen);
+    const r = replanDay(t, mine, companyWindows(snap.prefs));
     if (!r) continue;
     const order: string[] = [], arrive: Record<string, number> = {};
     r.route.forEach((s) => { if (s.kind === "job") { const j = mine.find((m) => m.customer === s.customer && m.place?.label === s.label && !order.includes(m.id)); if (j) { order.push(j.id); arrive[j.id] = s.arrive!; } } });

@@ -86,6 +86,8 @@ export type Prefs = {
   distUnit: "mi" | "km";
   /** Length of the arrival window promised to customers, minutes. */
   windowLen: number;
+  /** Custom arrival windows, e.g. [[480,660],[660,840]] for 8-11 and 11-2. Empty means even blocks of windowLen. */
+  windows: [number, number][];
   /** Default job length, minutes. */
   duration: number;
   /** How many days ahead to offer times. */
@@ -101,7 +103,7 @@ export type Prefs = {
 };
 
 export const DEFAULT_PREFS: Prefs = {
-  legLimit: 45, legUnit: "min", jobsPerDay: 5, dayDriveLimit: 240, radius: 60, distUnit: "mi", windowLen: 120,
+  legLimit: 45, legUnit: "min", jobsPerDay: 5, dayDriveLimit: 240, radius: 60, distUnit: "mi", windowLen: 120, windows: [],
   duration: 60, horizonDays: 14, subBelow: 40, priority: "balanced", dayStart: 480, dayEnd: 1080, workDays: [1, 2, 3, 4, 5],
 };
 

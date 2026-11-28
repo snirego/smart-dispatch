@@ -16,10 +16,11 @@ type Option = {
   changes: Change[]; warnings: string[];
 };
 type Moving = { id: string; customer: string; techId: string | null; day: string; start: number };
-type Result = { place: Place; duration: number; options: Option[]; sub: { suggested: boolean; reason: string }; moving: Moving | null };
+type Result = { place: Place; duration: number; avail: [number, number] | null; options: Option[]; sub: { suggested: boolean; reason: string }; moving: Moving | null };
 type Booked = { summary: string; warnings: string[]; option: Option; reordered: number; sub?: boolean };
 
 const DURATIONS = [30, 60, 90, 120, 180, 240];
+const AV_HOURS = Array.from({ length: 31 }, (_, i) => 360 + i * 30); // 6 AM .. 9 PM
 
 export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move }: {
   crm: string; isDemo: boolean; defaultDuration: number; tryZips: string[];
@@ -28,6 +29,8 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
   const [query, setQuery] = useState(move?.q ?? "");
   const [duration, setDuration] = useState(move?.duration ?? defaultDuration);
   const [showDur, setShowDur] = useState(false);
+  const [avail, setAvail] = useState<[number, number] | null>(null);
+  const [showAvail, setShowAvail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [res, setRes] = useState<Result | null>(null);
@@ -38,18 +41,18 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
   const [roadMin, setRoadMin] = useState<number | null>(null);
   const qRef = useRef<HTMLInputElement>(null);
 
-  const search = useCallback(async (q: string, dur = duration) => {
+  const search = useCallback(async (q: string, dur = duration, av = avail) => {
     if (!q.trim()) { setError("Type the customer's zip code or address."); qRef.current?.focus(); return; }
     setBusy(true); setError(null); setBooked(null); setSubMode(false); setMore(false);
     try {
-      const r = await api<Result>("/api/options", { body: { query: q, duration: dur, rescheduleJobId: move?.id } });
+      const r = await api<Result>("/api/options", { body: { query: q, duration: dur, rescheduleJobId: move?.id, avail: av } });
       setRes(r); setSel(0);
       if (!r.options.length) setSubMode(true);
     } catch (e) {
       setRes(null);
       setError((e as Error).message);
     } finally { setBusy(false); }
-  }, [duration, move?.id]);
+  }, [duration, avail, move?.id]);
 
   useEffect(() => { if (move?.q) search(move.q, move.duration); else qRef.current?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -83,13 +86,33 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
         <button className="btn big" disabled={busy} style={{ height: 56 }}>{busy ? <><span className="spin" />Checking routes</> : "Find the best time"}</button>
         <div className="dur">
           {showDur ? (
-            <label>Time at the job:{" "}
+            <label>Time at the job
               <select className="input" autoFocus value={duration} onChange={(e) => { const d = Number(e.target.value); setDuration(d); if (res) search(query, d); }}>
                 {[...new Set([...DURATIONS, duration])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{fmtDuration(d).replace(" 00m", "")}</option>)}
               </select>
             </label>
           ) : (
             <span>Job takes {fmtDuration(duration).replace(" 00m", "")} · <button type="button" className="link" onClick={() => setShowDur(true)}>Change</button></span>
+          )}
+          <span className="dur-sep" aria-hidden>|</span>
+          {showAvail ? (
+            <span className="avail">
+              <label>Customer is home from
+                <select className="input" autoFocus value={avail?.[0] ?? ""} onChange={(e) => { const a = Number(e.target.value); const next: [number, number] = [a, Math.max(a + 60, avail?.[1] ?? a + 180)]; setAvail(next); if (res) search(query, duration, next); }}>
+                  {!avail && <option value="">Pick</option>}
+                  {AV_HOURS.slice(0, -1).map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}
+                </select>
+              </label>
+              <label>until
+                <select className="input" value={avail?.[1] ?? ""} disabled={!avail} onChange={(e) => { const next: [number, number] = [avail![0], Number(e.target.value)]; setAvail(next); if (res) search(query, duration, next); }}>
+                  {!avail && <option value="">Pick</option>}
+                  {AV_HOURS.filter((h) => !avail || h > avail[0]).map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}
+                </select>
+              </label>
+              <button type="button" className="link" onClick={() => { setAvail(null); setShowAvail(false); if (res) search(query, duration, null); }}>Any time</button>
+            </span>
+          ) : (
+            <span>Customer is home any time · <button type="button" className="link" onClick={() => setShowAvail(true)}>Set hours</button></span>
           )}
         </div>
         {tryZips.length > 0 && !res && (
@@ -212,7 +235,7 @@ function BookForm({ opt, res, duration, moving, onBooked, onTaken }: {
     setBusy(true); setErr(null);
     try {
       const r = await api<Booked>("/api/book", { body: {
-        opId: op.current, techId: opt.techId, day: opt.day, windowStart: opt.windowStart, duration, place: res.place, jobType,
+        opId: op.current, techId: opt.techId, day: opt.day, windowStart: opt.windowStart, duration, place: res.place, jobType, avail: res.avail,
         rescheduleJobId: moving?.id, customer: { name, phone, address, notes },
       } });
       onBooked(r);

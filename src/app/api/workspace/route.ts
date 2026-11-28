@@ -44,6 +44,7 @@ export const PUT = handle(async (req: Request) => {
       radius: num(p.radius, 0, 1000, DEFAULT_PREFS.radius),
       distUnit: p.distUnit === "km" ? "km" : "mi",
       windowLen: [60, 120, 180, 240].includes(Number(p.windowLen)) ? Number(p.windowLen) : 120,
+      windows: cleanWindows(p.windows),
       duration: num(p.duration, 15, 600, DEFAULT_PREFS.duration),
       horizonDays: num(p.horizonDays, 1, 60, DEFAULT_PREFS.horizonDays),
       subBelow: num(p.subBelow, 0, 95, DEFAULT_PREFS.subBelow),
@@ -74,3 +75,16 @@ export const PUT = handle(async (req: Request) => {
   }
   return json({ ok: true });
 });
+
+function cleanWindows(v: unknown): [number, number][] {
+  if (!Array.isArray(v)) return [];
+  const out: [number, number][] = [];
+  for (const w of v.slice(0, 24)) {
+    if (!Array.isArray(w)) continue;
+    const a = Math.round(Number(w[0])), b = Math.round(Number(w[1]));
+    if (Number.isFinite(a) && Number.isFinite(b) && a >= 0 && b <= 1440 && b - a >= 30) out.push([a, b]);
+  }
+  out.sort((x, y) => x[0] - y[0]);
+  for (let i = 1; i < out.length; i++) if (out[i][0] < out[i - 1][1]) throw new HttpError(400, "Two arrival windows overlap. Fix the times and save again.");
+  return out;
+}

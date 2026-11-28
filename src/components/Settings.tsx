@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { DAY_NAMES, fmtTime } from "@/lib/time";
+import { DAY_NAMES, fmtTime, fmtWindow } from "@/lib/time";
+import { companyWindows, type Win } from "@/lib/windows";
 import type { Place, Prefs } from "@/lib/types";
 import { api, initials } from "./client";
 
@@ -160,10 +161,8 @@ export default function Settings({ welcome }: { welcome: string | null }) {
             ))}
           </div>
         </Pref>
-        <Pref title="Arrival window we promise customers">
-          <select className="input" value={prefs.windowLen} onChange={(e) => set("windowLen", Number(e.target.value))} aria-label="Arrival window">
-            <option value={60}>1 hour</option><option value={120}>2 hours</option><option value={180}>3 hours</option><option value={240}>4 hours</option>
-          </select>
+        <Pref title="Arrival windows" help="The time ranges you give customers, for example 8 - 11 AM. Pick a size, or add your own.">
+          <Windows prefs={prefs} onChange={(w) => set("windows", w)} />
         </Pref>
         <Pref title="Usual job length" help="You can still change it on each call.">
           <select className="input" value={prefs.duration} onChange={(e) => set("duration", Number(e.target.value))} aria-label="Usual job length">
@@ -210,6 +209,46 @@ function Pref({ title, help, children }: { title: string; help?: string; childre
     <div className="pref">
       <div><b>{title}</b>{help && <small>{help}</small>}</div>
       <div>{children}</div>
+    </div>
+  );
+}
+
+function Windows({ prefs, onChange }: { prefs: Prefs; onChange: (w: Win[]) => void }) {
+  const wins = companyWindows(prefs);
+  const [adding, setAdding] = useState(false);
+  const [from, setFrom] = useState(prefs.dayStart);
+  const [to, setTo] = useState(prefs.dayStart + 120);
+  const make = (len: number) => {
+    const out: Win[] = [];
+    for (let a = prefs.dayStart; a + len <= prefs.dayEnd; a += len) out.push([a, a + len]);
+    onChange(out);
+  };
+  const sizes = new Set(wins.map(([a, b]) => b - a));
+  const evenLen = sizes.size === 1 ? [...sizes][0] : 0;
+  const clash = wins.some(([a, b]) => from < b && to > a);
+  return (
+    <div style={{ display: "grid", gap: 10 }}>
+      <div className="seg" role="group" aria-label="Window size">
+        {[120, 180, 240].map((m) => <button key={m} type="button" aria-pressed={evenLen === m && wins[0]?.[0] === prefs.dayStart} onClick={() => make(m)}>{m / 60} hours</button>)}
+      </div>
+      <div className="wins">
+        {wins.map(([a, b]) => (
+          <span key={a} className="win">{fmtWindow(a, b)}<button type="button" aria-label={`Remove ${fmtWindow(a, b)}`} onClick={() => onChange(wins.filter((w) => w[0] !== a))}>✕</button></span>
+        ))}
+        {!wins.length && <span className="muted small">No windows. Pick a size above.</span>}
+      </div>
+      {adding ? (
+        <div className="unit" style={{ flexWrap: "wrap", alignItems: "center" }}>
+          <select className="input" style={{ width: "auto" }} value={from} onChange={(e) => setFrom(Number(e.target.value))} aria-label="Window starts">{HOURS.map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}</select>
+          <span className="muted">to</span>
+          <select className="input" style={{ width: "auto" }} value={to} onChange={(e) => setTo(Number(e.target.value))} aria-label="Window ends">{HOURS.filter((h) => h > from).map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}</select>
+          <button type="button" className="btn" disabled={to <= from || clash} onClick={() => { onChange([...wins, [from, to] as Win].sort((x, y) => x[0] - y[0])); setAdding(false); }}>Add</button>
+          <button type="button" className="link" onClick={() => setAdding(false)}>Cancel</button>
+          {clash && <small className="muted" style={{ flexBasis: "100%" }}>That overlaps a window you already have. Remove it first.</small>}
+        </div>
+      ) : (
+        <button type="button" className="link" style={{ justifySelf: "start" }} onClick={() => { const last = wins[wins.length - 1]; const a = last ? last[1] : prefs.dayStart; setFrom(a); setTo(a + 120); setAdding(true); }}>+ Add a window</button>
+      )}
     </div>
   );
 }

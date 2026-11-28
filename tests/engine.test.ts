@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { findOptions, replanDay } from "../src/lib/engine";
 import { demoJobs, demoTechs } from "../src/lib/demo";
 import { zipPlace } from "../src/lib/geo";
+import { DEFAULT_PREFS } from "../src/lib/types";
 
 const today = "2026-11-28";
 const techs = demoTechs();
@@ -57,4 +58,38 @@ test("soft limits lower the score but never remove the option", async () => {
   assert.ok(strict.length > 0 && loose.length > 0, "soft limits never empty the list");
   assert.ok(strict[0].match < loose[0].match);
   assert.ok(strict[0].warnings.length > 0);
+});
+
+// One technician: an 8-10 job near home, then a call about 45 minutes away.
+const home = { lat: 39.40, lng: -76.60, label: "Home" };
+const nearJob = { lat: 39.42, lng: -76.62, label: "Near" };
+const farCall = { lat: 39.40, lng: -77.10, label: "Far" };
+const solo = [{ id: "t", name: "Tom T", color: "#000", base: home, active: true, dayStart: 480, dayEnd: 1080, workDays: [0, 1, 2, 3, 4, 5, 6] }];
+const dayJob = [{ id: "j", techId: "t", day: "2026-12-01", start: 480, end: 540, window: [480, 600] as [number, number], customer: "A", place: nearJob, type: "x", source: "smart-dispatch" }];
+const soloInput = { techs: solo as never, jobs: dayJob as never, place: farCall as never, durationMin: 60, today: "2026-11-30", nowMin: 0, onlyDay: "2026-12-01" };
+
+test("a second job fits the same 8-10 window when the technician can make it", () => {
+  const o = findOptions(soloInput);
+  assert.equal(o[0].windowStart, 480);
+});
+
+test("leaving the technician idle for hours scores lower", () => {
+  const o = findOptions({ ...soloInput, limit: 20 });
+  const w10 = o.find((x) => x.windowStart === 600), w12 = findOptions({ ...soloInput, limit: 50 }).find((x) => x.windowStart === 720);
+  if (w10 && w12) assert.ok(w10.match > w12.match + 5);
+});
+
+test("customer availability limits the window and the job ends before they leave", () => {
+  const o = findOptions({ ...soloInput, avail: [720, 900], limit: 20 });
+  assert.ok(o.length > 0);
+  for (const x of o) {
+    assert.ok(x.windowStart >= 720 && x.windowEnd <= 900);
+    assert.ok(x.arrive >= 720 && x.arrive + 60 <= 900);
+  }
+});
+
+test("custom 3-hour windows are used", () => {
+  const prefs = { ...DEFAULT_PREFS, windows: [[480, 660], [660, 840], [840, 1020]] as [number, number][] };
+  const o = findOptions({ ...soloInput, jobs: [] as never, prefs, limit: 20 });
+  for (const x of o) assert.ok([480, 660, 840].includes(x.windowStart));
 });

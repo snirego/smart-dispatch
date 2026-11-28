@@ -1,5 +1,6 @@
 import { driveMin, miles } from "./geo";
 import { addDays, daysBetween, weekday } from "./time";
+import { companyWindows, type Win } from "./windows";
 import { DEFAULT_PREFS, type Job, type LatLng, type Place, type Prefs, type SlotOption, type Stop, type Tech } from "./types";
 
 /** A stop the tech must visit, with the arrival window the customer was promised. */
@@ -20,23 +21,34 @@ type Visit = {
 
 type Plan = { order: Visit[]; arrive: number[]; drive: number };
 
+/** Minutes the technician sits waiting between jobs (not before the first one: they just leave later). */
+function idleOf(base: LatLng, plan: Plan): number {
+  let idle = 0;
+  for (let i = 1; i < plan.order.length; i++) {
+    const prev = plan.order[i - 1];
+    const ready = plan.arrive[i - 1] + prev.dur + driveMin(prev.pt, plan.order[i].pt);
+    idle += Math.max(0, plan.arrive[i] - ready);
+  }
+  return idle;
+}
+
 export const WINDOW_LEN = 120;
+export { companyWindows, type Win };
 const SEARCH_BUDGET = 25000;
 
 /**
  * The window a customer was promised for an existing job. Smart Dispatch bookings
  * store it; for CRM jobs we assume the standard 2-hour block that contains the start time.
  */
-export function promisedWindow(job: Job, dayStart: number, len = WINDOW_LEN): [number, number] {
+export function promisedWindow(job: Job, windows: Win[]): [number, number] {
   if (job.window) return job.window;
-  const k = Math.floor((job.start - dayStart) / len);
-  const ws = dayStart + Math.max(0, k) * len;
-  return [Math.min(ws, job.start), Math.max(ws + len, job.start)];
+  const w = windows.find(([a, b]) => job.start >= a && job.start < b);
+  return w ? [w[0], w[1]] : [job.start, job.start + WINDOW_LEN];
 }
 
-function toVisit(job: Job, tech: Tech, len = WINDOW_LEN): Visit | null {
+function toVisit(job: Job, windows: Win[]): Visit | null {
   if (!job.place) return null;
-  const [ws, we] = promisedWindow(job, tech.dayStart, len);
+  const [ws, we] = promisedWindow(job, windows);
   return { id: job.id, label: job.place.label, customer: job.customer, pt: job.place, ws, we, dur: Math.max(15, job.end - job.start), planned: job.start };
 }
 
@@ -146,11 +158,23 @@ export type FindInput = {
   onlyDay?: string;
   limit?: number;
   prefs?: Prefs;
+  /** Customer is only home between these times (minutes from midnight). */
+  avail?: Win | null;
 };
 
-export function windowsFor(tech: Tech, durationMin: number, len = WINDOW_LEN): [number, number][] {
-  const out: [number, number][] = [];
-  for (let ws = tech.dayStart; ws + Math.min(durationMin, 60) <= tech.dayEnd; ws += len) out.push([ws, Math.min(ws + len, tech.dayEnd)]);
+/**
+ * Windows to try for a new booking. With customer availability (e.g. "not before 12, gone by 3"),
+ * each window is cut down to the part the customer is home, and the job must be finished by then.
+ * Returns [promised start, promised end, latest arrival].
+ */
+export function windowsFor(windows: Win[], durationMin: number, avail?: Win | null): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  for (const [ws, we] of windows) {
+    if (!avail) { out.push([ws, we, we]); continue; }
+    const s = Math.max(ws, avail[0]), e = Math.min(we, avail[1]);
+    const latest = Math.min(e, avail[1] - durationMin);
+    if (e > s && latest >= s) out.push([s, e, latest]);
+  }
   return out;
 }
 
@@ -222,6 +246,7 @@ export function findOptions(input: FindInput): Option[] {
     (byTechDay.get(k) ?? byTechDay.set(k, []).get(k)!).push(j);
   }
 
+  const wins = companyWindows(prefs);
   const all: Option[] = [];
   for (const tech of techs) {
     if (!tech.active || !tech.base) continue;
@@ -232,12 +257,13 @@ export function findOptions(input: FindInput): Option[] {
       if (!tech.workDays.includes(weekday(day))) continue;
       const dayJobs = byTechDay.get(`${tech.id}|${day}`) ?? [];
       if (dayJobs.length >= hardCap) continue;
-      const visits = dayJobs.map((j) => toVisit(j, tech, prefs.windowLen)).filter((v): v is Visit => !!v);
+      const visits = dayJobs.map((j) => toVisit(j, wins)).filter((v): v is Visit => !!v);
       const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd);
+      const idleBefore = idleOf(tech.base, before);
 
-      for (const [ws, we] of windowsFor(tech, durationMin, prefs.windowLen)) {
+      for (const [ws, we, latest] of windowsFor(wins, durationMin, input.avail)) {
         if (day === today && ws < nowMin + 60) continue;
-        const nv: Visit = { id: "new", label: place.label, pt: place, ws, we, dur: durationMin, isNew: true };
+        const nv: Visit = { id: "new", label: place.label, pt: place, ws, we: latest, dur: durationMin, isNew: true };
         // 1) Keep today's order and slot the new stop into the best gap.
         let seed: Plan | null = null;
         const ordered = before.order;
@@ -261,10 +287,11 @@ export function findOptions(input: FindInput): Option[] {
           if (Math.abs(to - from) >= 15) changes.push({ jobId: v.id, customer: v.customer ?? "", label: v.label, from: Math.round(from), to });
         });
         const daysOut = daysBetween(today, day);
-        const wait = Math.max(0, arrive - ws);
+        // Time the technician would sit and wait between jobs because of this booking.
+        // Arriving late in the window is fine; leaving a technician idle for hours is not.
+        const idle = Math.max(0, idleOf(tech.base, plan) - idleBefore);
         const soft = softPenalty(prefs, tech, plan, place, dayJobs.length + 1, before.drive, tech.name.split(" ")[0]);
-        // Idle time hurts a full day more than travel does, so long waits cost a little too.
-        let match = 100 - added * W.drive - daysOut * W.day - wait * 0.03 - changes.length * 1.5 - soft.pen;
+        let match = 100 - added * W.drive - daysOut * W.day - Math.min(25, idle * 0.1) - changes.length * 1.5 - soft.pen;
         match = Math.round(Math.max(3, Math.min(99, match)));
 
         all.push({
@@ -321,9 +348,9 @@ function reasonFor(tech: Tech, plan: Plan, place: Place, added: number, jobsThat
 }
 
 /** Re-plan one technician's day without adding anything (used after a cancel or move). */
-export function replanDay(tech: Tech, jobs: Job[], windowLen = WINDOW_LEN): { before: number; after: number; changes: TimeChange[]; route: Stop[] } | null {
+export function replanDay(tech: Tech, jobs: Job[], windows: Win[] = []): { before: number; after: number; changes: TimeChange[]; route: Stop[] } | null {
   if (!tech.base) return null;
-  const visits = jobs.map((j) => toVisit(j, tech, windowLen)).filter((v): v is Visit => !!v);
+  const visits = jobs.map((j) => toVisit(j, windows)).filter((v): v is Visit => !!v);
   const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd);
   const plan = bestOrder(tech.base, visits, tech.dayStart, tech.dayEnd, before) ?? before;
   const changes: TimeChange[] = [];
@@ -335,9 +362,9 @@ export function replanDay(tech: Tech, jobs: Job[], windowLen = WINDOW_LEN): { be
   return { before: Math.round(before.drive), after: Math.round(plan.drive), changes, route: stops(tech, plan) };
 }
 
-export function dayRoute(tech: Tech, jobs: Job[], windowLen = WINDOW_LEN): { drive: number; route: Stop[] } | null {
+export function dayRoute(tech: Tech, jobs: Job[], windows: Win[] = []): { drive: number; route: Stop[] } | null {
   if (!tech.base) return null;
-  const visits = jobs.map((j) => toVisit(j, tech, windowLen)).filter((v): v is Visit => !!v);
+  const visits = jobs.map((j) => toVisit(j, windows)).filter((v): v is Visit => !!v);
   const p = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd);
   return { drive: Math.round(p.drive), route: stops(tech, p) };
 }
