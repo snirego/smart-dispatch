@@ -127,13 +127,37 @@ create table if not exists customer_updates (
   done_at timestamptz,
   primary key (ws_id, job_id)
 );
+
+-- One-off maintenance tasks that already ran (see RESET_ROUTES_ONCE).
+create table if not exists maintenance_runs (name text primary key, ran_at timestamptz not null default now(), note text);
 `;
+
+/**
+ * Owner-requested clean slate: when RESET_ROUTES_ONCE is set to a new value, delete every
+ * appointment, saved route, arrival text and customer reminder in real (non-demo) accounts,
+ * exactly once per value. Technicians, settings and accounts stay.
+ */
+async function resetRoutesOnce(sql: ReturnType<typeof client>) {
+  const tag = process.env.RESET_ROUTES_ONCE?.trim();
+  if (!tag) return;
+  const name = `reset-routes:${tag}`;
+  const claimed = await sql`insert into maintenance_runs (name) values (${name}) on conflict do nothing returning name`;
+  if (!claimed.length) return;
+  const real = sql`(select id from workspaces where not is_demo)`;
+  const jobs = await sql`delete from jobs where ws_id in ${real}`;
+  const plans = await sql`delete from day_plans where ws_id in ${real}`;
+  const notes = await sql`delete from notices where ws_id in ${real}`;
+  const ups = await sql`delete from customer_updates where ws_id in ${real}`;
+  const note = `jobs ${jobs.count}, day plans ${plans.count}, arrival texts ${notes.count}, reminders ${ups.count}`;
+  await sql`update maintenance_runs set note = ${note} where name = ${name}`;
+  console.log(`[maintenance] ${name}: deleted ${note}`);
+}
 
 /** Shared connection, schema created on first use (idempotent). */
 export async function db() {
   globalThis.__sd_sql ??= client();
   const sql = globalThis.__sd_sql;
-  globalThis.__sd_migrated ??= sql.unsafe(SCHEMA).then(() => undefined).catch((e) => { globalThis.__sd_migrated = undefined; throw e; });
+  globalThis.__sd_migrated ??= sql.unsafe(SCHEMA).then(() => resetRoutesOnce(sql)).catch((e) => { globalThis.__sd_migrated = undefined; throw e; });
   await globalThis.__sd_migrated;
   return sql;
 }
