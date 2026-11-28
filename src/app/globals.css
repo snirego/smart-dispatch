@@ -150,7 +150,20 @@ textarea.input { resize: vertical; min-height: 70px; }
 .stops .dot.base { border-radius: 7px; background: var(--tc); color: #fff; }
 .stops li.new { color: var(--new); font-weight: 700; }
 .stops li.new .dot { border-color: var(--new); background: var(--new); color: #fff; }
-.stops .t { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 14px; }
+.stops .t { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+.stops li { border-radius: 10px; transition: background .12s; outline: none; }
+.stops li:hover, .stops li:focus-visible { background: var(--soft); }
+.stops li { margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
+.stop-name { min-width: 0; }
+.stop-name b { font-weight: 600; }
+.stops li.new .stop-name b { font-weight: 700; }
+.eta { display: block; height: 0; overflow: hidden; opacity: 0; font-size: 12.5px; color: var(--muted); font-weight: 500; transition: opacity .15s, height .15s; font-variant-numeric: tabular-nums; }
+.stops li:hover .eta, .stops li:focus-visible .eta, .stops li:focus-within .eta { height: 18px; opacity: 1; }
+.win-pill { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--tc) 12%, var(--surface)); color: var(--tc); font-size: 12.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; border: 1px solid color-mix(in srgb, var(--tc) 25%, transparent); }
+.stops li.new .win-pill { background: color-mix(in srgb, var(--new) 12%, var(--surface)); color: var(--new); border-color: color-mix(in srgb, var(--new) 30%, transparent); }
+.jb .eta { font-size: 11.5px; }
+.jb:hover .eta, .jb:focus-visible .eta { height: 16px; opacity: 1; }
+@media (hover: none) { .eta { height: auto; opacity: .85; } }
 .book { padding: 20px; display: grid; gap: 14px; }
 .book h3 { font-size: 21px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -194,8 +207,8 @@ textarea.input { resize: vertical; min-height: 70px; }
 .cell.today { background: var(--today-bg); }
 .cell .drive { font-size: 12px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; gap: 6px; }
 .cell .drive a { color: var(--muted); }
-.jb { text-align: left; border: 0; cursor: pointer; border-radius: 10px; padding: 7px 10px; background: color-mix(in srgb, var(--tc) 11%, white); border-left: 4px solid var(--tc); display: grid; gap: 1px; width: 100%; }
-.jb:hover { background: color-mix(in srgb, var(--tc) 19%, white); }
+.jb { text-align: left; border: 0; cursor: pointer; border-radius: 10px; padding: 7px 10px; background: color-mix(in srgb, var(--tc) 11%, var(--surface)); border-left: 4px solid var(--tc); display: grid; gap: 1px; width: 100%; }
+.jb:hover { background: color-mix(in srgb, var(--tc) 19%, var(--surface)); }
 .jb b { font-size: 13px; font-variant-numeric: tabular-nums; }
 .jb span { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jb.mine { box-shadow: inset 0 0 0 1.5px var(--tc); }

@@ -13,6 +13,8 @@ type Visit = {
   we: number;
   dur: number;
   isNew?: boolean;
+  /** The window the customer was promised (shown to the office). */
+  pw?: [number, number];
   /** Currently planned arrival (for existing jobs). */
   planned?: number;
   /** Arrival under today's plan (may be later than planned if the CRM day already runs late). */
@@ -49,7 +51,7 @@ export function promisedWindow(job: Job, windows: Win[]): [number, number] {
 function toVisit(job: Job, windows: Win[]): Visit | null {
   if (!job.place) return null;
   const [ws, we] = promisedWindow(job, windows);
-  return { id: job.id, label: job.place.label, customer: job.customer, pt: job.place, ws, we, dur: Math.max(15, job.end - job.start), planned: job.start };
+  return { id: job.id, label: job.place.label, customer: job.customer, pt: job.place, ws, we, pw: [ws, we], dur: Math.max(15, job.end - job.start), planned: job.start };
 }
 
 /** Simulate a fixed visiting order. Returns null if any arrival misses its window. */
@@ -136,8 +138,10 @@ function currentPlan(base: LatLng, visits: Visit[], dayStart: number, dayEnd: nu
 function stops(tech: Tech, plan: Plan): Stop[] {
   const b = tech.base!;
   const out: Stop[] = [{ kind: "base", label: b.label, lat: b.lat, lng: b.lng, leave: tech.dayStart }];
-  plan.order.forEach((v, i) => out.push({ kind: v.isNew ? "new" : "job", label: v.label, customer: v.customer, lat: v.pt.lat, lng: v.pt.lng, arrive: Math.round(plan.arrive[i]), leave: Math.round(plan.arrive[i] + v.dur) }));
-  out.push({ kind: "base", label: b.label, lat: b.lat, lng: b.lng });
+  plan.order.forEach((v, i) => out.push({ kind: v.isNew ? "new" : "job", label: v.label, customer: v.customer, lat: v.pt.lat, lng: v.pt.lng, arrive: Math.round(plan.arrive[i]), leave: Math.round(plan.arrive[i] + v.dur), window: v.pw }));
+  const last = plan.order.length - 1;
+  const back = last >= 0 ? plan.arrive[last] + plan.order[last].dur + driveMin(plan.order[last].pt, b) : undefined;
+  out.push({ kind: "base", label: b.label, lat: b.lat, lng: b.lng, arrive: back != null ? Math.round(back) : undefined });
   return out;
 }
 
@@ -263,7 +267,7 @@ export function findOptions(input: FindInput): Option[] {
 
       for (const [ws, we, latest] of windowsFor(wins, durationMin, input.avail)) {
         if (day === today && ws < nowMin + 60) continue;
-        const nv: Visit = { id: "new", label: place.label, pt: place, ws, we: latest, dur: durationMin, isNew: true };
+        const nv: Visit = { id: "new", label: place.label, pt: place, ws, we: latest, pw: [ws, we], dur: durationMin, isNew: true };
         // 1) Keep today's order and slot the new stop into the best gap.
         let seed: Plan | null = null;
         const ordered = before.order;

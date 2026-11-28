@@ -1,6 +1,6 @@
 import { handle, json, requireWorkspace } from "@/lib/api";
 import { snapshot } from "@/lib/data";
-import { companyWindows, replanDay } from "@/lib/engine";
+import { companyWindows, promisedWindow, replanDay } from "@/lib/engine";
 import { addDays, nowInTz, weekStart, weekday } from "@/lib/time";
 
 export const GET = handle(async (req: Request) => {
@@ -25,5 +25,7 @@ export const GET = handle(async (req: Request) => {
     r.route.forEach((s) => { if (s.kind === "job") { const j = mine.find((m) => m.customer === s.customer && m.place?.label === s.label && !order.includes(m.id)); if (j) { order.push(j.id); arrive[j.id] = s.arrive!; } } });
     routes[`${t.id}|${d}`] = { drive: r.after, before: r.before, stops: mine.length, order, arrive };
   }
-  return json({ week: monday, today: snap.today, days, techs: snap.techs, jobs: snap.jobs, routes, prefs: snap.prefs });
+  const wins = companyWindows(snap.prefs);
+  const jobs = snap.jobs.map((j) => (j.window ? j : { ...j, window: promisedWindow(j, wins) }));
+  return json({ week: monday, today: snap.today, days, techs: snap.techs, jobs, routes, prefs: snap.prefs });
 });

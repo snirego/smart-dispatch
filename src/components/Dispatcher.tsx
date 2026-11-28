@@ -207,10 +207,15 @@ function RouteList({ route, color }: { route: Stop[]; color: string }) {
         const isBase = s.kind === "base";
         const num = isBase ? null : ++n;
         return (
-          <li key={i} className={s.kind === "new" ? "new" : undefined}>
+          <li key={i} className={s.kind === "new" ? "new" : undefined} tabIndex={0}>
             <span className={`dot${isBase ? " base" : ""}`}>{isBase ? "⌂" : num}</span>
-            <span>{s.kind === "new" ? `New customer · ${s.label}` : isBase ? `${i === 0 ? "Starts" : "Ends"} at ${s.label}` : `${s.customer ? `${s.customer} · ` : ""}${s.label}`}</span>
-            <span className="t">{s.arrive != null ? fmtTime(s.arrive) : i === 0 && s.leave != null ? fmtTime(s.leave) : ""}</span>
+            <span className="stop-name">
+              {s.kind === "new" ? <><b>New customer</b> · {s.label}</> : isBase ? `${i === 0 ? "Starts" : "Ends"} at ${s.label}` : <>{s.customer && <b>{s.customer}</b>}{s.customer ? " · " : ""}{s.label}</>}
+              {s.arrive != null && !isBase && <small className="eta">Arrives about {fmtTime(s.arrive)}{s.leave != null ? `, done by ${fmtTime(s.leave)}` : ""}</small>}
+              {isBase && i > 0 && s.arrive != null && <small className="eta">Back about {fmtTime(s.arrive)}</small>}
+            </span>
+            {s.window ? <span className="win-pill">{fmtWindow(s.window[0], s.window[1])}</span>
+              : isBase && i === 0 && s.leave != null ? <span className="t">Leaves {fmtTime(s.leave)}</span> : <span />}
           </li>
         );
       })}

@@ -127,8 +127,9 @@ function Row({ t, data, weekJobs, weekDrive, onOpen }: { t: Tech; data: Data; we
               </div>
             )}
             {jobs.map((j) => (
-              <button key={j.id} className={`jb${j.source === "smart-dispatch" ? " mine" : ""}${j.status === "done" ? " done" : ""}`} onClick={() => onOpen(j)}>
-                <b>{fmtTime(r?.arrive[j.id] ?? j.start)}</b>
+              <button key={j.id} className={`jb${j.source === "smart-dispatch" ? " mine" : ""}${j.status === "done" ? " done" : ""}`} onClick={() => onOpen(j)} title={`Arrives about ${fmtTime(r?.arrive[j.id] ?? j.start)}`}>
+                <b>{j.window ? fmtWindow(j.window[0], j.window[1]) : fmtTime(j.start)}</b>
+                <small className="eta">about {fmtTime(r?.arrive[j.id] ?? j.start)}</small>
                 <span>{j.customer}</span>
                 <span className="muted">{j.place?.label.split(",")[0] ?? "No address"}</span>
               </button>

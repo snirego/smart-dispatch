@@ -49,6 +49,8 @@ export type Stop = {
   arrive?: number;
   leave?: number;
   customer?: string;
+  /** Arrival window promised to the customer. */
+  window?: [number, number];
 };
 
 export type SlotOption = {
