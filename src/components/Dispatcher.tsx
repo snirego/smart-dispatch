@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmtDay, fmtDuration, fmtTime, fmtWindow } from "@/lib/time";
 import type { Place, Stop } from "@/lib/types";
+import { Select } from "./ui";
 import { api, ApiError, initials, opId } from "./client";
 import { googleMapsUrl, type MapRoute } from "./MapView";
 
@@ -86,29 +87,24 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
         <button className="btn big" disabled={busy} style={{ height: 56 }}>{busy ? <><span className="spin" />Checking routes</> : "Find the best time"}</button>
         <div className="dur">
           {showDur ? (
-            <label>Time at the job
-              <select className="input" autoFocus value={duration} onChange={(e) => { const d = Number(e.target.value); setDuration(d); if (res) search(query, d); }}>
-                {[...new Set([...DURATIONS, duration])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{fmtDuration(d).replace(" 00m", "")}</option>)}
-              </select>
-            </label>
+            <span className="dur-item">Time at the job
+              <Select size="sm" autoOpen aria-label="Time at the job" value={duration}
+                options={[...new Set([...DURATIONS, duration])].sort((x, y) => x - y).map((d) => ({ value: d, label: fmtDuration(d).replace(" 00m", "") }))}
+                onChange={(d) => { setDuration(d); if (res) search(query, d); }} />
+            </span>
           ) : (
             <span>Job takes {fmtDuration(duration).replace(" 00m", "")} · <button type="button" className="link" onClick={() => setShowDur(true)}>Change</button></span>
           )}
           <span className="dur-sep" aria-hidden>|</span>
           {showAvail ? (
-            <span className="avail">
-              <label>Customer is home from
-                <select className="input" autoFocus value={avail?.[0] ?? ""} onChange={(e) => { const a = Number(e.target.value); const next: [number, number] = [a, Math.max(a + 60, avail?.[1] ?? a + 180)]; setAvail(next); if (res) search(query, duration, next); }}>
-                  {!avail && <option value="">Pick</option>}
-                  {AV_HOURS.slice(0, -1).map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}
-                </select>
-              </label>
-              <label>until
-                <select className="input" value={avail?.[1] ?? ""} disabled={!avail} onChange={(e) => { const next: [number, number] = [avail![0], Number(e.target.value)]; setAvail(next); if (res) search(query, duration, next); }}>
-                  {!avail && <option value="">Pick</option>}
-                  {AV_HOURS.filter((h) => !avail || h > avail[0]).map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}
-                </select>
-              </label>
+            <span className="dur-item">Customer is home from
+              <Select size="sm" autoOpen={!avail} aria-label="Customer is home from" placeholder="Pick" value={avail?.[0] ?? null}
+                options={AV_HOURS.slice(0, -1).map((h) => ({ value: h, label: fmtTime(h) }))}
+                onChange={(a) => { const next: [number, number] = [a, Math.max(a + 60, avail?.[1] ?? a + 180)]; setAvail(next); if (res) search(query, duration, next); }} />
+              until
+              <Select size="sm" aria-label="Customer is home until" placeholder="Pick" disabled={!avail} value={avail?.[1] ?? null}
+                options={AV_HOURS.filter((h) => !avail || h > avail[0]).map((h) => ({ value: h, label: fmtTime(h) }))}
+                onChange={(t) => { const next: [number, number] = [avail![0], t]; setAvail(next); if (res) search(query, duration, next); }} />
               <button type="button" className="link" onClick={() => { setAvail(null); setShowAvail(false); if (res) search(query, duration, null); }}>Any time</button>
             </span>
           ) : (

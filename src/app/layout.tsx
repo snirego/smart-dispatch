@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { ConfirmHost } from "@/components/ui/confirm";
 
 export const metadata: Metadata = {
   title: "Smart Dispatch",
@@ -19,7 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600;700&display=swap" />
         <script dangerouslySetInnerHTML={{ __html: `try{var t=localStorage.getItem("sd-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch(e){}` }} />
       </head>
-      <body>{children}</body>
+      <body>{children}<ConfirmHost /></body>
     </html>
   );
 }

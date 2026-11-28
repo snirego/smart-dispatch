@@ -6,12 +6,15 @@ import { DAY_NAMES, fmtTime, fmtWindow } from "@/lib/time";
 import { companyWindows, type Win } from "@/lib/windows";
 import type { Place, Prefs } from "@/lib/types";
 import { api, initials } from "./client";
+import { Chip, Segmented, Select, Stepper, Switch } from "./ui";
+import { confirmDialog } from "./ui/confirm";
 
 type T = { id: string; name: string; color: string; base: Place | null; guessed: boolean; active: boolean; phone: string };
 type WS = { crm: { kind: string; label: string; managesTechs: boolean }; isDemo: boolean; hasAccount: boolean; company: string; tz: string; prefs: Prefs; techs: T[] };
 type Edit = { name: string; base: string; phone: string; active: boolean; removed?: boolean };
 
 const HOURS = Array.from({ length: 33 }, (_, i) => 300 + i * 30); // 5 AM .. 9 PM
+const HOUR_OPTS = HOURS.map((h) => ({ value: h, label: fmtTime(h) }));
 
 export default function Settings({ welcome }: { welcome: string | null }) {
   const router = useRouter();
@@ -88,8 +91,8 @@ export default function Settings({ welcome }: { welcome: string | null }) {
                 : <b>{t.name}</b>}
               <input className="input" value={e.base} onChange={(ev) => edit(t.id, { base: ev.target.value })} placeholder={t.guessed ? "Using the middle of their jobs" : "Start point: zip or address"} aria-label={`${t.name} starts from`} />
               <input className="input" value={e.phone} onChange={(ev) => edit(t.id, { phone: ev.target.value })} placeholder="Mobile (optional)" inputMode="tel" aria-label={`${t.name} phone`} />
-              <label className="toggle"><input type="checkbox" checked={e.active} onChange={(ev) => edit(t.id, { active: ev.target.checked })} />Takes jobs</label>
-              {ws.crm.managesTechs && <button className="link small" style={{ color: "var(--muted)" }} onClick={() => { if (window.confirm(`Remove ${t.name}? Their booked jobs stay on the calendar without a technician.`)) edit(t.id, { removed: true }); }}>Remove</button>}
+              <Switch checked={e.active} onChange={(v) => edit(t.id, { active: v })}>Takes jobs</Switch>
+              {ws.crm.managesTechs && <button className="link small" style={{ color: "var(--muted)" }} onClick={async () => { if (await confirmDialog({ title: `Remove ${t.name}?`, text: "Their booked jobs stay on the calendar without a technician.", ok: "Remove", danger: true })) edit(t.id, { removed: true }); }}>Remove</button>}
             </div>
           );
         })}
@@ -112,37 +115,31 @@ export default function Settings({ welcome }: { welcome: string | null }) {
         <p className="hint">These are preferences, not hard limits. Going a little over one only lowers the match score, so a slightly-over time can still be offered when it's the best one.</p>
         <Pref title="Longest drive between two appointments" help="Back-to-back jobs farther apart than this score lower.">
           <div className="unit">
-            <input className="input" type="number" min={0} value={prefs.legLimit} onChange={(e) => set("legLimit", Number(e.target.value))} aria-label="Longest drive between appointments" />
-            <select className="input" value={prefs.legUnit} onChange={(e) => set("legUnit", e.target.value as Prefs["legUnit"])} aria-label="Unit"><option value="min">min</option><option value="mi">miles</option><option value="km">km</option></select>
+            <Stepper value={prefs.legLimit} onChange={(v) => set("legLimit", v)} step={5} max={500} aria-label="Longest drive between appointments" />
+            <Select aria-label="Unit" value={prefs.legUnit} onChange={(v) => set("legUnit", v)} options={[{ value: "min", label: "minutes" }, { value: "mi", label: "miles" }, { value: "km", label: "km" }]} />
           </div>
         </Pref>
         <Pref title="Most jobs per technician per day" help="Each job over this lowers the score.">
-          <input className="input" type="number" min={0} value={prefs.jobsPerDay} onChange={(e) => set("jobsPerDay", Number(e.target.value))} aria-label="Most jobs per day" />
+          <Stepper value={prefs.jobsPerDay} onChange={(v) => set("jobsPerDay", v)} max={30} suffix="jobs" aria-label="Most jobs per day" />
         </Pref>
         <Pref title="Most driving per technician per day" help="Counts the whole day, from home and back.">
           <div className="unit">
-            <input className="input" type="number" min={0} step={0.5} value={prefs.dayDriveLimit / 60} onChange={(e) => set("dayDriveLimit", Math.round(Number(e.target.value) * 60))} aria-label="Most driving per day in hours" />
-            <span className="unit-label">hours</span>
+            <Stepper value={prefs.dayDriveLimit / 60} onChange={(v) => set("dayDriveLimit", Math.round(v * 60))} step={0.5} max={15} suffix="hours" aria-label="Most driving per day in hours" />
           </div>
         </Pref>
         <Pref title="Farthest job from where the technician starts" help="Like a service area for each technician.">
           <div className="unit">
-            <input className="input" type="number" min={0} value={prefs.radius} onChange={(e) => set("radius", Number(e.target.value))} aria-label="Farthest job" />
-            <select className="input" value={prefs.distUnit} onChange={(e) => set("distUnit", e.target.value as Prefs["distUnit"])} aria-label="Unit"><option value="mi">miles</option><option value="km">km</option></select>
+            <Stepper value={prefs.radius} onChange={(v) => set("radius", v)} step={5} max={1000} aria-label="Farthest job" />
+            <Select aria-label="Unit" value={prefs.distUnit} onChange={(v) => set("distUnit", v)} options={[{ value: "mi", label: "miles" }, { value: "km", label: "km" }]} />
           </div>
         </Pref>
         <Pref title="Suggest a sub-contractor below" help="When the best time scores lower than this, we suggest passing the lead on.">
           <div className="unit">
-            <input className="input" type="number" min={0} max={95} value={prefs.subBelow} onChange={(e) => set("subBelow", Number(e.target.value))} aria-label="Sub-contractor threshold" />
-            <span className="unit-label">% match</span>
+            <Stepper value={prefs.subBelow} onChange={(v) => set("subBelow", v)} step={5} max={95} suffix="%" aria-label="Sub-contractor threshold" />
           </div>
         </Pref>
         <Pref title="What matters more to you?" help="Earliest date: offer the customer the soonest visit, even if it adds some driving. Less driving: offer the time that fits best into a route, even if it is a few days later. Balanced works best for most companies.">
-          <div className="seg" role="group" aria-label="Favor">
-            {([["balanced", "Balanced"], ["soonest", "Earliest date"], ["least-driving", "Less driving"]] as const).map(([v, l]) => (
-              <button key={v} type="button" aria-pressed={prefs.priority === v} onClick={() => set("priority", v)}>{l}</button>
-            ))}
-          </div>
+          <Segmented aria-label="What matters more" value={prefs.priority} onChange={(v) => set("priority", v)} options={[{ value: "balanced", label: "Balanced" }, { value: "soonest", label: "Earliest date" }, { value: "least-driving", label: "Less driving" }]} />
         </Pref>
       </section>
 
@@ -150,8 +147,9 @@ export default function Settings({ welcome }: { welcome: string | null }) {
         <h2 id="s-hours">Working days and booking</h2>
         <Pref title="Working hours">
           <div className="unit">
-            <select className="input" style={{ width: "auto", flex: 1 }} value={prefs.dayStart} onChange={(e) => set("dayStart", Number(e.target.value))} aria-label="Day starts">{HOURS.map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}</select>
-            <select className="input" style={{ width: "auto", flex: 1 }} value={prefs.dayEnd} onChange={(e) => set("dayEnd", Number(e.target.value))} aria-label="Day ends">{HOURS.map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}</select>
+            <Select aria-label="Day starts" style={{ flex: 1 }} value={prefs.dayStart} onChange={(v) => set("dayStart", v)} options={HOUR_OPTS} />
+            <span className="muted" style={{ alignSelf: "center" }}>to</span>
+            <Select aria-label="Day ends" style={{ flex: 1 }} value={prefs.dayEnd} onChange={(v) => set("dayEnd", v)} options={HOUR_OPTS.filter((o) => o.value > prefs.dayStart)} />
           </div>
         </Pref>
         <Pref title="Working days">
@@ -165,14 +163,10 @@ export default function Settings({ welcome }: { welcome: string | null }) {
           <Windows prefs={prefs} onChange={(w) => set("windows", w)} />
         </Pref>
         <Pref title="Usual job length" help="You can still change it on each call.">
-          <select className="input" value={prefs.duration} onChange={(e) => set("duration", Number(e.target.value))} aria-label="Usual job length">
-            {[30, 45, 60, 90, 120, 150, 180, 240].map((m) => <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} hour${m > 60 ? "s" : ""}`}</option>)}
-          </select>
+          <Select aria-label="Usual job length" style={{ width: "100%" }} value={prefs.duration} onChange={(v) => set("duration", v)} options={[30, 45, 60, 90, 120, 150, 180, 240].map((m) => ({ value: m, label: m < 60 ? `${m} min` : `${m / 60} hour${m > 60 ? "s" : ""}` }))} />
         </Pref>
         <Pref title="Offer times up to">
-          <select className="input" value={prefs.horizonDays} onChange={(e) => set("horizonDays", Number(e.target.value))} aria-label="Days ahead">
-            {[3, 5, 7, 10, 14, 21, 30].map((d) => <option key={d} value={d}>{d} days ahead</option>)}
-          </select>
+          <Select aria-label="Days ahead" style={{ width: "100%" }} value={prefs.horizonDays} onChange={(v) => set("horizonDays", v)} options={[3, 5, 7, 10, 14, 21, 30].map((d) => ({ value: d, label: `${d} days ahead` }))} />
         </Pref>
       </section>
 
@@ -190,13 +184,13 @@ export default function Settings({ welcome }: { welcome: string | null }) {
           {ws.isDemo ? <Link className="btn ghost" href="/signup">Create an account to connect a CRM</Link>
             : ws.crm.kind === "native" ? <Link className="btn ghost" href="/connect">Connect Workiz instead</Link>
             : <button className="btn ghost" onClick={async () => {
-              if (!window.confirm(`Disconnect ${ws.crm.label}? Smart Dispatch will become your CRM. Jobs already in ${ws.crm.label} stay there.`)) return;
+              if (!(await confirmDialog({ title: `Disconnect ${ws.crm.label}?`, text: `Smart Dispatch will become your CRM. Jobs already in ${ws.crm.label} stay there.`, ok: "Disconnect", danger: true }))) return;
               await api("/api/connect", { method: "DELETE" }); await load(); router.refresh();
             }}>Disconnect {ws.crm.label}</button>}
         </Pref>
         {ws.isDemo && (
           <Pref title="Demo data" help="Put the 30 Maryland jobs back the way they started.">
-            <button className="btn ghost" onClick={async () => { if (!window.confirm("Reset the demo? Your demo bookings will be removed.")) return; await api("/api/demo/reset", { body: {} }); await load(); setMsg({ ok: true, text: "Demo data reset." }); }}>Reset demo data</button>
+            <button className="btn ghost" onClick={async () => { if (!(await confirmDialog({ title: "Reset the demo?", text: "Your demo bookings will be removed.", ok: "Reset" }))) return; await api("/api/demo/reset", { body: {} }); await load(); setMsg({ ok: true, text: "Demo data reset." }); }}>Reset demo data</button>
           </Pref>
         )}
       </section>
@@ -228,20 +222,18 @@ function Windows({ prefs, onChange }: { prefs: Prefs; onChange: (w: Win[]) => vo
   const clash = wins.some(([a, b]) => from < b && to > a);
   return (
     <div style={{ display: "grid", gap: 10 }}>
-      <div className="seg" role="group" aria-label="Window size">
-        {[120, 180, 240].map((m) => <button key={m} type="button" aria-pressed={evenLen === m && wins[0]?.[0] === prefs.dayStart} onClick={() => make(m)}>{m / 60} hours</button>)}
-      </div>
+      <Segmented aria-label="Window size" value={evenLen && wins[0]?.[0] === prefs.dayStart ? evenLen : 0} onChange={make} options={[120, 180, 240].map((m) => ({ value: m, label: `${m / 60} hours` }))} />
       <div className="wins">
         {wins.map(([a, b]) => (
-          <span key={a} className="win">{fmtWindow(a, b)}<button type="button" aria-label={`Remove ${fmtWindow(a, b)}`} onClick={() => onChange(wins.filter((w) => w[0] !== a))}>✕</button></span>
+          <Chip key={a} tone="accent" removeLabel={`Remove ${fmtWindow(a, b)}`} onRemove={() => onChange(wins.filter((w) => w[0] !== a))}>{fmtWindow(a, b)}</Chip>
         ))}
         {!wins.length && <span className="muted small">No windows. Pick a size above.</span>}
       </div>
       {adding ? (
         <div className="unit" style={{ flexWrap: "wrap", alignItems: "center" }}>
-          <select className="input" style={{ width: "auto" }} value={from} onChange={(e) => setFrom(Number(e.target.value))} aria-label="Window starts">{HOURS.map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}</select>
+          <Select aria-label="Window starts" value={from} onChange={(v) => { setFrom(v); if (to <= v) setTo(v + 60); }} options={HOUR_OPTS} />
           <span className="muted">to</span>
-          <select className="input" style={{ width: "auto" }} value={to} onChange={(e) => setTo(Number(e.target.value))} aria-label="Window ends">{HOURS.filter((h) => h > from).map((h) => <option key={h} value={h}>{fmtTime(h)}</option>)}</select>
+          <Select aria-label="Window ends" value={to} onChange={setTo} options={HOUR_OPTS.filter((o) => o.value > from)} />
           <button type="button" className="btn" disabled={to <= from || clash} onClick={() => { onChange([...wins, [from, to] as Win].sort((x, y) => x[0] - y[0])); setAdding(false); }}>Add</button>
           <button type="button" className="link" onClick={() => setAdding(false)}>Cancel</button>
           {clash && <small className="muted" style={{ flexBasis: "100%" }}>That overlaps a window you already have. Remove it first.</small>}

@@ -1,4 +1,5 @@
 "use client";
+import { ChoiceCards } from "./ui";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "./client";
@@ -27,10 +28,12 @@ export default function AuthForm({ mode }: { mode: "signup" | "login" }) {
       <label className="field"><span>Email</span><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></label>
       <label className="field"><span>Password</span><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={mode === "signup" ? 8 : undefined} autoComplete={mode === "signup" ? "new-password" : "current-password"} />{mode === "signup" && <small>At least 8 characters.</small>}</label>
       {mode === "signup" && (
-        <fieldset className="choice" style={{ border: 0, padding: 0, margin: 0 }}>
+        <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 10 }}>
           <legend className="field" style={{ marginBottom: 8 }}><span>Where do you keep your schedule?</span></legend>
-          <label><input type="radio" name="crm" checked={crm === "native"} onChange={() => setCrm("native")} /><span><b>Right here in Smart Dispatch</b><small>Start from scratch. Add your technicians and book jobs here. No other software needed.</small></span></label>
-          <label><input type="radio" name="crm" checked={crm === "workiz"} onChange={() => setCrm("workiz")} /><span><b>In Workiz</b><small>Keep using Workiz. We read your schedule and put every booking into it.</small></span></label>
+          <ChoiceCards name="crm" value={crm} onChange={setCrm} options={[
+            { value: "native", title: "Right here in Smart Dispatch", text: "Start from scratch. Add your technicians and book jobs here. No other software needed." },
+            { value: "workiz", title: "In Workiz", text: "Keep using Workiz. We read your schedule and put every booking into it." },
+          ]} />
           <p className="muted small">More CRMs are coming. You can switch later in Settings.</p>
         </fieldset>
       )}

@@ -1,4 +1,6 @@
 "use client";
+import { confirmDialog } from "./ui/confirm";
+import { Checkbox, ChoiceCards } from "./ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SubLead, Subcontractor } from "@/lib/types";
 import { api } from "./client";
@@ -83,8 +85,6 @@ export default function SubLeads() {
   const selected = useMemo(() => (data?.leads ?? []).filter((l) => sel.has(l.id)), [data, sel]);
   const allShownSelected = shown.length > 0 && shown.every((l) => sel.has(l.id));
   const someShownSelected = shown.some((l) => sel.has(l.id));
-  const headBox = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (headBox.current) headBox.current.indeterminate = someShownSelected && !allShownSelected; }, [someShownSelected, allShownSelected]);
 
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const toggleAll = () => setSel((s) => { const n = new Set(s); if (allShownSelected) shown.forEach((l) => n.delete(l.id)); else shown.forEach((l) => n.add(l.id)); return n; });
@@ -122,7 +122,7 @@ export default function SubLeads() {
 
       <div className="card subs-table" role="table" aria-label="Sub-contractor leads">
         <div className="lhead" role="row">
-          <label className="cb" role="columnheader"><input ref={headBox} type="checkbox" checked={allShownSelected} onChange={toggleAll} aria-label="Select all shown" disabled={!shown.length} /></label>
+          <span className="cb" role="columnheader"><Checkbox checked={allShownSelected} indeterminate={someShownSelected && !allShownSelected} onChange={toggleAll} aria-label="Select all shown" disabled={!shown.length} /></span>
           <span role="columnheader">Customer</span><span role="columnheader">Where</span><span role="columnheader">Job</span><span role="columnheader">Why</span><span role="columnheader">Status</span>
         </div>
         {shown.length === 0 && (
@@ -132,7 +132,7 @@ export default function SubLeads() {
         )}
         {shown.map((l) => (
           <div key={l.id} role="row" className={`lrow${sel.has(l.id) ? " on" : ""}`} onClick={(e) => { if ((e.target as HTMLElement).closest("a,input")) return; toggle(l.id); }}>
-            <label className="cb" role="cell"><input type="checkbox" checked={sel.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Select ${l.customer}`} /></label>
+            <span className="cb" role="cell" onClick={(e) => e.stopPropagation()}><Checkbox checked={sel.has(l.id)} onChange={() => toggle(l.id)} aria-label={`Select ${l.customer}`} /></span>
             <span role="cell" className="who"><b>{l.customer}</b><a href={`tel:${l.phone}`}>{l.phone}</a></span>
             <span role="cell">{l.address || <span className="muted">No address</span>}</span>
             <span role="cell">{l.type}{l.notes && <small className="muted" title={l.notes}>{l.notes}</small>}</span>
@@ -159,7 +159,7 @@ export default function SubLeads() {
           <button className="btn ghost" onClick={async () => { const n = await patch("done"); setSel(new Set()); say(`Marked ${n} as done`); }}>Mark done</button>
           {selected.some((l) => l.status !== "new") && <button className="btn ghost" onClick={async () => { const n = await patch("new"); say(`Moved ${n} back to New`); }}>Move to New</button>}
           <button className="btn ghost danger" onClick={async () => {
-            if (!window.confirm(`Delete ${selected.length} lead${selected.length > 1 ? "s" : ""}? This can't be undone.`)) return;
+            if (!(await confirmDialog({ title: `Delete ${selected.length} lead${selected.length > 1 ? "s" : ""}?`, text: "This can't be undone.", ok: "Delete", danger: true }))) return;
             await api("/api/sub", { method: "DELETE", body: { ids: [...sel] } }); setSel(new Set()); await load(); say("Deleted");
           }}>Delete</button>
           <button className="link small" onClick={() => setSel(new Set())}>Clear</button>
@@ -225,20 +225,16 @@ function SendDialog({ leads, data, onClose, onSent, onSubsChanged }: { leads: Su
   return (
     <Modal title={`Send ${leads.length} lead${leads.length > 1 ? "s" : ""}`} onClose={onClose}>
       <div className="field"><span>To which sub-contractor?</span></div>
-      <div className="choice">
-        {data.subcontractors.map((s) => (
-          <label key={s.id}><input type="radio" name="sub" checked={pick === s.id} onChange={() => setPick(s.id)} /><span><b>{s.name}</b><small>{[s.phone, s.email].filter(Boolean).join(" · ") || "No contact saved"}</small></span></label>
-        ))}
-        <label><input type="radio" name="sub" checked={pick === "new"} onChange={() => setPick("new")} /><span><b>Someone new</b>
-          {pick === "new" && (
-            <span className="grid3" onClick={(e) => e.preventDefault()}>
-              <input className="input" placeholder="Name" value={nn.name} onChange={(e) => setNn({ ...nn, name: e.target.value })} aria-label="Sub-contractor name" />
-              <input className="input" placeholder="Phone" inputMode="tel" value={nn.phone} onChange={(e) => setNn({ ...nn, phone: e.target.value })} aria-label="Sub-contractor phone" />
-              <input className="input" placeholder="Email" type="email" value={nn.email} onChange={(e) => setNn({ ...nn, email: e.target.value })} aria-label="Sub-contractor email" />
-            </span>
-          )}
-        </span></label>
-      </div>
+      <ChoiceCards name="sub" value={pick} onChange={setPick} options={[
+        ...data.subcontractors.map((s) => ({ value: s.id, title: s.name, text: [s.phone, s.email].filter(Boolean).join(" · ") || "No contact saved" })),
+        { value: "new", title: "Someone new", text: pick === "new" ? (
+          <span className="grid3" onClick={(e) => e.preventDefault()}>
+            <input className="input" placeholder="Name" value={nn.name} onChange={(e) => setNn({ ...nn, name: e.target.value })} aria-label="Sub-contractor name" />
+            <input className="input" placeholder="Phone" inputMode="tel" value={nn.phone} onChange={(e) => setNn({ ...nn, phone: e.target.value })} aria-label="Sub-contractor phone" />
+            <input className="input" placeholder="Email" type="email" value={nn.email} onChange={(e) => setNn({ ...nn, email: e.target.value })} aria-label="Sub-contractor email" />
+          </span>
+        ) : "Type their name and phone" },
+      ]} />
       <label className="field"><span>Message</span><textarea className="input" rows={8} value={text} onChange={(e) => { setText(e.target.value); setEdited(true); }} /></label>
       {err && <p className="err" role="alert">{err}</p>}
       <div className="send-row">
@@ -289,7 +285,7 @@ function SubDirectory({ subs, onChanged }: { subs: Subcontractor[]; onChanged: (
       {subs.map((s) => (
         <div key={s.id} className="sublist-row">
           <span><b>{s.name}</b> <span className="muted small">{[s.phone, s.email].filter(Boolean).join(" · ")}</span></span>
-          <button className="link small" style={{ color: "var(--muted)" }} onClick={async () => { if (window.confirm(`Remove ${s.name}?`)) { await api(`/api/subcontractors?id=${s.id}`, { method: "DELETE" }); await onChanged(); } }}>Remove</button>
+          <button className="link small" style={{ color: "var(--muted)" }} onClick={async () => { if (await confirmDialog({ title: `Remove ${s.name}?`, ok: "Remove", danger: true })) { await api(`/api/subcontractors?id=${s.id}`, { method: "DELETE" }); await onChanged(); } }}>Remove</button>
         </div>
       ))}
       <form className="grid3" onSubmit={async (e) => {

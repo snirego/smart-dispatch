@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { addDays, fmtDay, fmtDuration, fmtTime, fmtWindow } from "@/lib/time";
 import type { Job, Tech } from "@/lib/types";
 import { api, initials } from "./client";
+import { alertDialog, confirmDialog } from "./ui/confirm";
 import { googleMapsUrl } from "./MapView";
 
 type RouteInfo = { drive: number; before: number; stops: number; order: string[]; arrive: Record<string, number> };
@@ -142,9 +143,9 @@ function Row({ t, data, weekJobs, weekDrive, onOpen }: { t: Tech; data: Data; we
 function Drawer({ job, tech, data, onClose, canSetStatus, onChanged }: { job: Job; tech?: Tech; data: Data; onClose: () => void; canSetStatus: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const setStatus = async (status: "done" | "canceled" | "scheduled", confirmText?: string) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+    if (confirmText && !(await confirmDialog({ title: confirmText, ok: "Cancel appointment", cancel: "Keep it", danger: true }))) return;
     setBusy(true);
-    try { await api("/api/jobs", { method: "PATCH", body: { id: job.id, status } }); onChanged(); } catch (e) { window.alert((e as Error).message); setBusy(false); }
+    try { await api("/api/jobs", { method: "PATCH", body: { id: job.id, status } }); onChanged(); } catch (e) { alertDialog((e as Error).message); setBusy(false); }
   };
   const r = tech ? data.routes[`${tech.id}|${job.day}`] : undefined;
   const arrive = r?.arrive[job.id];

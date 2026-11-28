@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { addDays, fmtDay, fmtDuration, fmtTime, fmtWindow } from "@/lib/time";
 import type { Job } from "@/lib/types";
 import { api } from "./client";
+import { Button, Input, Segmented, Select } from "./ui";
 
 type Data = { today: string; from: string; to: string; crm: string; canSetStatus: boolean; techs: { id: string; name: string; color: string }[]; jobs: Job[] };
 type Range = "upcoming" | "past" | "all";
@@ -49,23 +50,19 @@ export default function Jobs() {
           <p className="muted small">{fmtDay(data.from)} to {fmtDay(addDays(data.to, 0))}{data.crm !== "Smart Dispatch" ? ` · from ${data.crm}` : ""}</p>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button className="btn ghost" disabled={!shown.length} onClick={() => {
+          <Button variant="secondary" disabled={!shown.length} onClick={() => {
             const url = URL.createObjectURL(new Blob([csv(shown, name)], { type: "text/csv;charset=utf-8" }));
             Object.assign(document.createElement("a"), { href: url, download: `jobs-${data.today}.csv` }).click();
             setTimeout(() => URL.revokeObjectURL(url), 2000);
-          }}>Export to Excel</button>
+          }}>Export to Excel</Button>
           <Link className="btn" href="/dispatch">+ Book a job</Link>
         </div>
       </div>
       <div className="jobs-tools">
-        <div className="seg" role="group" aria-label="Which jobs">
-          {(["upcoming", "past", "all"] as Range[]).map((r) => <button key={r} aria-pressed={range === r} onClick={() => setRange(r)}>{r === "upcoming" ? "Upcoming" : r === "past" ? "Past" : "All"}</button>)}
-        </div>
-        <select className="input" style={{ width: "auto" }} value={tech} onChange={(e) => setTech(e.target.value)} aria-label="Technician">
-          <option value="all">All technicians</option>
-          {data.techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </select>
-        <input className="input" type="search" placeholder="Search customer, phone, town" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 320 }} aria-label="Search jobs" />
+        <Segmented aria-label="Which jobs" value={range} onChange={setRange} options={[{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }, { value: "all", label: "All" }]} />
+        <Select aria-label="Technician" value={tech} onChange={setTech} style={{ minWidth: 200 }}
+          options={[{ value: "all", label: "All technicians" }, ...data.techs.map((t) => ({ value: t.id, label: t.name }))]} />
+        <Input type="search" placeholder="Search customer, phone, town" value={q} onChange={(e) => setQ(e.target.value)} style={{ maxWidth: 320 }} aria-label="Search jobs" />
         <span className="muted small" style={{ marginLeft: "auto" }}>{shown.length} job{shown.length === 1 ? "" : "s"}</span>
       </div>
       <div className="card jt-wrap">
