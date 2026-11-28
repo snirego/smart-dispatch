@@ -193,6 +193,14 @@ export default function Settings({ welcome }: { welcome: string | null }) {
             <button className="btn ghost" onClick={async () => { if (!(await confirmDialog({ title: "Reset the demo?", text: "Your demo bookings will be removed.", ok: "Reset" }))) return; await api("/api/demo/reset", { body: {} }); await load(); setMsg({ ok: true, text: "Demo data reset." }); }}>Reset demo data</button>
           </Pref>
         )}
+        <Pref title="Start fresh" help={ws.crm.kind === "native" ? "Delete every appointment, saved route and arrival text. Technicians and settings stay." : `Forget saved routes and arrival texts. Jobs in ${ws.crm.label} are not touched.`}>
+          <button className="btn ghost danger" onClick={async () => {
+            if (!(await confirmDialog({ title: ws.crm.kind === "native" ? "Delete all appointments and routes?" : "Forget all saved routes?", text: "This can't be undone. Technicians and settings stay.", ok: "Delete everything", danger: true }))) return;
+            const r = await api<{ jobs: number }>("/api/workspace/clear", { body: {} });
+            await load(); router.refresh();
+            setMsg({ ok: true, text: ws.crm.kind === "native" ? `Done. ${r.jobs} appointment${r.jobs === 1 ? "" : "s"} deleted.` : "Done. Saved routes cleared." });
+          }}>Delete all appointments</button>
+        </Pref>
       </section>
     </div>
   );
