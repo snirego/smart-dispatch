@@ -119,3 +119,19 @@ export async function pruneDemos() {
   const sql = await db();
   await sql`delete from workspaces where is_demo and account_id is null and seen_at < now() - interval '14 days'`;
 }
+
+/** Days the office arranged by hand: "techId|day" -> job ids in order. */
+export async function loadDayPlans(wsId: string, from: string, to: string): Promise<Map<string, string[]>> {
+  const sql = await db();
+  const rows = await sql<{ tech_id: string; day: string; job_order: string[] }[]>`
+    select tech_id, day, job_order from day_plans where ws_id = ${wsId} and day >= ${from} and day <= ${to}`;
+  return new Map(rows.map((r) => [`${r.tech_id}|${r.day}`, r.job_order]));
+}
+
+export async function saveDayPlan(wsId: string, techId: string, day: string, order: string[] | null) {
+  const sql = await db();
+  if (!order) { await sql`delete from day_plans where ws_id = ${wsId} and tech_id = ${techId} and day = ${day}`; return; }
+  await sql`
+    insert into day_plans (ws_id, tech_id, day, job_order) values (${wsId}, ${techId}, ${day}, ${order})
+    on conflict (ws_id, tech_id, day) do update set job_order = excluded.job_order, updated_at = now()`;
+}

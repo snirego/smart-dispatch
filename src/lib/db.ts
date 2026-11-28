@@ -92,6 +92,16 @@ create table if not exists subcontractors (
   email text,
   created_at timestamptz not null default now()
 );
+
+-- A day the office arranged by hand: keep this stop order instead of re-planning it.
+create table if not exists day_plans (
+  ws_id uuid not null references workspaces(id) on delete cascade,
+  tech_id text not null,
+  day text not null,
+  job_order text[] not null,
+  updated_at timestamptz not null default now(),
+  primary key (ws_id, tech_id, day)
+);
 `;
 
 /** Shared connection, schema created on first use (idempotent). */

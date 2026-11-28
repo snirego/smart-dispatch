@@ -1,5 +1,6 @@
 import { driveMin, miles } from "./geo";
 import { addDays, daysBetween, fmtWindow, weekday } from "./time";
+import { bestLoop } from "./dayplan";
 import { companyWindows, type Win } from "./windows";
 import { DEFAULT_PREFS, type Job, type LatLng, type Place, type Prefs, type SlotOption, type Stop, type Tech } from "./types";
 
@@ -127,8 +128,8 @@ function bestOrder(base: LatLng, visits: Visit[], dayStart: number, dayEnd: numb
  * (overlapping jobs), we widen that job's window to what is already happening so the
  * day stays plannable, and never make it any later.
  */
-function currentPlan(base: LatLng, visits: Visit[], dayStart: number, dayEnd: number): Plan {
-  const order = [...visits].sort((a, b) => (a.planned ?? a.ws) - (b.planned ?? b.ws));
+function currentPlan(base: LatLng, visits: Visit[], dayStart: number, dayEnd: number, keepOrder = false): Plan {
+  const order = keepOrder ? [...visits] : [...visits].sort((a, b) => (a.planned ?? a.ws) - (b.planned ?? b.ws));
   let t = dayStart, at: LatLng = base, drive = 0, late = 0;
   const arrive: number[] = [];
   for (const v of order) {
@@ -149,7 +150,7 @@ function currentPlan(base: LatLng, visits: Visit[], dayStart: number, dayEnd: nu
 function stops(tech: Tech, plan: Plan): Stop[] {
   const b = tech.base!;
   const out: Stop[] = [{ kind: "base", label: b.label, lat: b.lat, lng: b.lng, leave: tech.dayStart }];
-  plan.order.forEach((v, i) => out.push({ kind: v.isNew ? "new" : "job", label: v.label, customer: v.customer, lat: v.pt.lat, lng: v.pt.lng, arrive: Math.round(plan.arrive[i]), leave: Math.round(plan.arrive[i] + v.dur), window: v.pw }));
+  plan.order.forEach((v, i) => out.push({ kind: v.isNew ? "new" : "job", id: v.id, label: v.label, customer: v.customer, lat: v.pt.lat, lng: v.pt.lng, arrive: Math.round(plan.arrive[i]), leave: Math.round(plan.arrive[i] + v.dur), window: v.pw }));
   const last = plan.order.length - 1;
   const back = last >= 0 ? plan.arrive[last] + plan.order[last].dur + driveMin(plan.order[last].pt, b) : undefined;
   out.push({ kind: "base", label: b.label, lat: b.lat, lng: b.lng, arrive: back != null ? Math.round(back) : undefined });
@@ -175,6 +176,8 @@ export type FindInput = {
   prefs?: Prefs;
   /** Customer is only home between these times (minutes from midnight). */
   avail?: Win | null;
+  /** Days the office arranged by hand ("techId|day"): add the new stop without reordering the others. */
+  locked?: Map<string, string[]>;
 };
 
 /**
@@ -273,9 +276,16 @@ export function findOptions(input: FindInput): Option[] {
       const dayJobs = byTechDay.get(`${tech.id}|${day}`) ?? [];
       if (dayJobs.length >= hardCap) continue;
       const visits = dayJobs.map((j) => toVisit(j, wins)).filter((v): v is Visit => !!v);
-      const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd);
+      const lockedOrder = input.locked?.get(`${tech.id}|${day}`);
+      if (lockedOrder) visits.sort((x, y) => (lockedOrder.indexOf(x.id) + 1 || 999) - (lockedOrder.indexOf(y.id) + 1 || 999));
+      const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd, !!lockedOrder);
       const idleBefore = idleOf(tech.base, before);
 
+      let loopWin: [number, number] | null = null;
+      if (visits.length >= 2 && visits.length <= 9) {
+        const loop = bestLoop(tech.base, tech.dayStart, [...visits.map((v) => ({ id: v.id, pt: v.pt, window: v.pw ?? [v.ws, v.we], dur: v.dur })), { id: "new", pt: place, window: [0, 1440] as [number, number], dur: durationMin }], wins);
+        loopWin = loop.windows["new"] ?? null;
+      }
       for (const [ws, we, latest] of windowsFor(wins, durationMin, input.avail)) {
         if (day === today && ws < nowMin + 60) continue;
         const nv: Visit = { id: "new", label: place.label, pt: place, ws, we: latest, pw: [ws, we], dur: durationMin, isNew: true };
@@ -288,7 +298,7 @@ export function findOptions(input: FindInput): Option[] {
         }
         // 2) Re-plan the whole day: reorder stops if that drives less, keeping every
         //    customer inside the arrival window they were promised.
-        const plan = bestOrder(tech.base, [...visits, nv], tech.dayStart, tech.dayEnd, seed);
+        const plan = input.locked?.has(`${tech.id}|${day}`) ? seed : bestOrder(tech.base, [...visits, nv], tech.dayStart, tech.dayEnd, seed);
         if (!plan) continue;
 
         const k = plan.order.findIndex((v) => v.isNew);
@@ -322,7 +332,20 @@ export function findOptions(input: FindInput): Option[] {
           const extra = added - Math.max(0, geo);
           if (extra >= 15) lateNotes.push(`Fitting it in earlier would save about ${Math.round(extra)} min of driving, but other customers would miss their windows`);
         }
-        let match = 100 - added * W.drive - daysOut * W.day - Math.min(25, idle * 0.1) - changes.length * 1.5 - soft.pen - lateAdded * 1.5;
+        // While a day is still nearly empty, shape it like a loop: far customers in the middle
+        // of the day, close ones near the start or end, so later calls fit in without zigzags.
+        // With more stops, aim for the window this customer would have in the shortest loop
+        // through the whole day, so the day stays a clean loop instead of a queue of zigzags.
+        let shape = 0;
+        if (dayJobs.length <= 1 && tech.dayEnd > tech.dayStart) {
+          const far = Math.min(1, miles(tech.base, place) / Math.max(20, prefs.radius || 40));
+          const f = ((ws + we) / 2 - tech.dayStart) / (tech.dayEnd - tech.dayStart);
+          shape = 6 * Math.abs(Math.abs(f - 0.5) - 0.5 * (1 - far));
+        } else if (loopWin) {
+          const gap = Math.max(0, loopWin[0] - we, ws - loopWin[1]);
+          shape = Math.min(10, gap / 20);
+        }
+        let match = 100 - shape - added * W.drive - daysOut * W.day - Math.min(25, idle * 0.1) - changes.length * 1.5 - soft.pen - lateAdded * 1.5;
         match = Math.round(Math.max(3, Math.min(99, match)));
 
         all.push({
@@ -379,11 +402,12 @@ function reasonFor(tech: Tech, plan: Plan, place: Place, added: number, jobsThat
 }
 
 /** Re-plan one technician's day without adding anything (used after a cancel or move). */
-export function replanDay(tech: Tech, jobs: Job[], windows: Win[] = []): { before: number; after: number; changes: TimeChange[]; route: Stop[] } | null {
+export function replanDay(tech: Tech, jobs: Job[], windows: Win[] = [], locked?: string[]): { before: number; after: number; changes: TimeChange[]; route: Stop[] } | null {
   if (!tech.base) return null;
   const visits = jobs.map((j) => toVisit(j, windows)).filter((v): v is Visit => !!v);
-  const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd);
-  let plan = bestOrder(tech.base, visits, tech.dayStart, tech.dayEnd, before) ?? before;
+  if (locked) visits.sort((x, y) => (locked.indexOf(x.id) + 1 || 999) - (locked.indexOf(y.id) + 1 || 999));
+  const before = currentPlan(tech.base, visits, tech.dayStart, tech.dayEnd, !!locked);
+  let plan = locked ? before : bestOrder(tech.base, visits, tech.dayStart, tech.dayEnd, before) ?? before;
   // Re-planning on its own never makes anyone later for their window than they already are.
   if (plan.late > before.late + 0.5) plan = before;
   const changes: TimeChange[] = [];

@@ -111,3 +111,16 @@ test("re-planning a day never makes a customer later than they already are", () 
     if (r) assert.ok(r.after <= r.before + 0.5);
   }
 });
+
+test("day planner: best order never has more late minutes than the time-sorted order", async () => {
+  const { bestOrder, checkOrder } = await import("../src/lib/dayplan");
+  for (const tch of techs) for (const d of new Set(jobs.map((j) => j.day))) {
+    const st = jobs.filter((j) => j.techId === tch.id && j.day === d && j.place).map((j) => ({ id: j.id, pt: j.place!, window: (j.window ?? [j.start, j.start + 120]) as [number, number], dur: j.end - j.start }));
+    if (st.length < 2) continue;
+    const sorted = [...st].sort((a, b) => a.window[0] - b.window[0]);
+    const best = bestOrder(tch.base!, 480, st).map((id) => st.find((s) => s.id === id)!);
+    const a = checkOrder(tch.base!, 480, sorted), b = checkOrder(tch.base!, 480, best);
+    assert.ok(b.lateMin <= a.lateMin + 0.01);
+    if (b.lateMin === a.lateMin) assert.ok(b.drive <= a.drive + 0.01);
+  }
+});

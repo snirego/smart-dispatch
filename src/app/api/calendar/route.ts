@@ -15,15 +15,15 @@ export const GET = handle(async (req: Request) => {
   const snap = await snapshot(ws, { from: monday, to: sunday });
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter((d, i) => snap.prefs.workDays.includes((i + 1) % 7) || snap.jobs.some((j) => j.day === d));
 
-  const routes: Record<string, { drive: number; before: number; stops: number; order: string[]; arrive: Record<string, number> }> = {};
+  const routes: Record<string, { drive: number; before: number; stops: number; order: string[]; arrive: Record<string, number>; locked: boolean }> = {};
   for (const t of snap.techs) for (const d of days) {
     const mine = snap.jobs.filter((j) => j.techId === t.id && j.day === d && j.place);
     if (!mine.length) continue;
-    const r = replanDay(t, mine, companyWindows(snap.prefs));
+    const r = replanDay(t, mine, companyWindows(snap.prefs), snap.locked.get(`${t.id}|${d}`));
     if (!r) continue;
     const order: string[] = [], arrive: Record<string, number> = {};
     r.route.forEach((s) => { if (s.kind === "job") { const j = mine.find((m) => m.customer === s.customer && m.place?.label === s.label && !order.includes(m.id)); if (j) { order.push(j.id); arrive[j.id] = s.arrive!; } } });
-    routes[`${t.id}|${d}`] = { drive: r.after, before: r.before, stops: mine.length, order, arrive };
+    routes[`${t.id}|${d}`] = { drive: r.after, before: r.before, stops: mine.length, order, arrive, locked: snap.locked.has(`${t.id}|${d}`) };
   }
   const wins = companyWindows(snap.prefs);
   const jobs = snap.jobs.map((j) => (j.window ? j : { ...j, window: promisedWindow(j, wins) }));

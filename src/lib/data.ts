@@ -4,7 +4,7 @@ import type { CrmAdapter } from "./adapters/types";
 import { centroid, zipPlace } from "./geo";
 import { addDays, nowInTz } from "./time";
 import { DEFAULT_PREFS, type Job, type Prefs, type Tech, type Workspace } from "./types";
-import { addTech, listTechRows } from "./workspace";
+import { addTech, listTechRows, loadDayPlans } from "./workspace";
 
 export function prefsOf(ws: Workspace): Prefs {
   return { ...DEFAULT_PREFS, ...(ws.prefs ?? {}) };
@@ -19,6 +19,8 @@ export type Snapshot = {
   prefs: Prefs;
   today: string;
   nowMin: number;
+  /** Days arranged by hand: "techId|day" -> job ids in the office's order. */
+  locked: Map<string, string[]>;
 };
 
 /**
@@ -32,10 +34,11 @@ export async function snapshot(ws: Workspace, opts: { from?: string; to?: string
   const from = opts.from ?? now.day;
   const to = opts.to ?? addDays(now.day, prefs.horizonDays);
 
-  const [crmTechs, rawJobs, rows] = await Promise.all([
+  const [crmTechs, rawJobs, rows, locked] = await Promise.all([
     adapter.listTechs(),
     adapter.listJobs(from, to, { fresh: opts.fresh, tz: ws.tz }),
     listTechRows(ws.id),
+    loadDayPlans(ws.id, from, to),
   ]);
 
   const byExt = new Map(rows.map((r) => [r.ext_id ?? r.id, r]));
@@ -58,5 +61,5 @@ export async function snapshot(ws: Workspace, opts: { from?: string; to?: string
   }
   const extToId = new Map(techs.map((t) => [t.extId, t.id]));
   const jobs = rawJobs.map((j) => ({ ...j, techId: j.techId ? extToId.get(j.techId) ?? null : null }));
-  return { adapter, techs, jobs, prefs, today: now.day, nowMin: now.min };
+  return { adapter, techs, jobs, prefs, today: now.day, nowMin: now.min, locked };
 }

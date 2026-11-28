@@ -23,7 +23,7 @@ export const POST = handle(async (req: Request) => {
 
   const input = {
     techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin,
-    prefs: snap.prefs, excludeJobId: moving?.id, limit: 6,
+    prefs: snap.prefs, excludeJobId: moving?.id, limit: 6, locked: snap.locked,
   };
   let options = findOptions({ ...input, avail });
   // Nothing fits the customer's hours: show the closest times anyway so the office can ask.

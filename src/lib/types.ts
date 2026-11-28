@@ -42,6 +42,8 @@ export type Job = {
 
 export type Stop = {
   kind: "base" | "job" | "new";
+  /** Job id ("new" for the stop being booked). */
+  id?: string;
   label: string;
   lat: number;
   lng: number;

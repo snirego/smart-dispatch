@@ -157,13 +157,15 @@ textarea.input { resize: vertical; min-height: 70px; }
 .stop-name { min-width: 0; }
 .stop-name b { font-weight: 600; }
 .stops li.new .stop-name b { font-weight: 700; }
-.eta { display: block; height: 0; overflow: hidden; opacity: 0; font-size: 12.5px; color: var(--muted); font-weight: 500; transition: opacity .15s, height .15s; font-variant-numeric: tabular-nums; }
-.stops li:hover .eta, .stops li:focus-visible .eta, .stops li:focus-within .eta { height: 18px; opacity: 1; }
+/* Exact times float over the layout on hover, so nothing moves or grows. */
+.stops li, .jb, .plan-stop { position: relative; }
+.eta { position: absolute; left: 44px; bottom: calc(100% - 4px); z-index: 30; pointer-events: none; white-space: nowrap; padding: 5px 10px; border-radius: 8px; background: var(--ink); color: var(--surface); font-size: 12.5px; font-weight: 600; box-shadow: 0 6px 18px rgba(0,0,0,.18); font-variant-numeric: tabular-nums; opacity: 0; transform: translateY(3px); transition: opacity .12s, transform .12s, visibility .12s; visibility: hidden; }
+.stops li:hover .eta, .stops li:focus-visible .eta, .stops li:focus-within .eta { opacity: 1; transform: none; visibility: visible; transition-delay: .15s; }
 .win-pill { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--tc) 12%, var(--surface)); color: var(--tc); font-size: 12.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; border: 1px solid color-mix(in srgb, var(--tc) 25%, transparent); }
 .stops li.new .win-pill { background: color-mix(in srgb, var(--new) 12%, var(--surface)); color: var(--new); border-color: color-mix(in srgb, var(--new) 30%, transparent); }
-.jb .eta { font-size: 11.5px; }
-.jb:hover .eta, .jb:focus-visible .eta { height: 16px; opacity: 1; }
-@media (hover: none) { .eta { height: auto; opacity: .85; } }
+.jb .eta { font-size: 11.5px; left: 6px; }
+.jb:hover .eta, .jb:focus-visible .eta { opacity: 1; transform: none; visibility: visible; transition-delay: .15s; }
+@media (hover: none) { .eta { position: static; display: block; visibility: visible; opacity: .85; transform: none; padding: 0; background: none; color: var(--muted); box-shadow: none; font-weight: 500; white-space: normal; } }
 .book { padding: 20px; display: grid; gap: 14px; }
 .book h3 { font-size: 21px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -432,3 +434,41 @@ textarea.input { resize: vertical; min-height: 70px; }
 .ui-dialog h2 { font-size: 21px; }
 .ui-dialog__actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
 .btn.danger-solid { background: var(--bad); color: #fff; }
+
+/* ---------- Plan the day ---------- */
+.planner { display: grid; gap: 16px; }
+.planner-nav { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.planner-nav .ui-select { min-width: 180px; }
+.planner-nav .weeknav span { min-width: 200px; text-align: center; }
+.planner-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.planner-list { display: grid; overflow: visible; }
+.planner-sum { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.planner-sum b { font-family: var(--f-display); font-size: 18px; display: block; }
+.planner-sum em { font-style: normal; font-weight: 700; }
+.planner-sum em.good { color: var(--accent); } .planner-sum em.bad { color: var(--warm); }
+.planner-warn { margin: 12px 18px 0; padding: 10px 14px; border-radius: 12px; background: var(--bad-soft); color: var(--bad); font-size: 14px; }
+.plan-stops { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 4px; }
+.plan-base { display: grid; grid-template-columns: 22px 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 8px; font-size: 14.5px; color: var(--muted); }
+.plan-base .dot { grid-column: 2; }
+.plan-base .dot.base, .plan-stop .dot { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--tc); color: var(--tc); background: var(--surface); font-weight: 700; font-size: 12px; display: grid; place-items: center; }
+.plan-base .dot.base { border-radius: 7px; background: var(--tc); color: #fff; }
+.plan-base .t { font-size: 13px; }
+.plan-stop { display: grid; grid-template-columns: 22px 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 8px; border-radius: 12px; background: var(--surface); border: 1px solid transparent; position: relative; touch-action: manipulation; }
+.plan-stop:hover { background: var(--soft); }
+.plan-stop:hover .eta, .plan-stop:focus-within .eta { opacity: 1; transform: none; visibility: visible; transition-delay: .15s; }
+.plan-stop .eta { left: 70px; }
+.plan-stop.dragging .eta { visibility: hidden; }
+.plan-stop.dragging { z-index: 5; background: var(--surface); border-color: var(--tc); box-shadow: 0 12px 28px rgba(0,0,0,.18); }
+.plan-stop.late .dot { border-color: var(--bad); color: var(--bad); }
+.late-note { display: block; font-size: 12.5px; color: var(--bad); font-weight: 600; }
+.grip { border: 0; background: transparent; color: var(--muted); cursor: grab; padding: 6px 4px; border-radius: 8px; display: grid; place-items: center; touch-action: none; }
+.grip:hover { color: var(--ink); background: var(--soft); }
+.grip:active { cursor: grabbing; }
+.win-select .ui-select__btn { border-radius: 999px; padding: 4px 10px 4px 12px; font-size: 13px; background: color-mix(in srgb, var(--tc) 10%, var(--surface)); border-color: color-mix(in srgb, var(--tc) 28%, transparent); color: var(--tc); font-weight: 700; }
+.win-select.changed .ui-select__btn { background: var(--warm-soft); border-color: var(--warm-line); color: var(--warm); }
+.win-select .ui-select__list { left: auto; right: 0; }
+.planner-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 14px 18px; border-top: 1px solid var(--line); }
+.cell .drive a { white-space: nowrap; }
+@media (max-width: 980px) { .planner-grid { grid-template-columns: 1fr; } .planner-grid .mapcard { order: -1; } .planner-grid .map { height: 300px; } }
+@media (max-width: 560px) { .plan-stop { grid-template-columns: 22px 26px minmax(0, 1fr); } .plan-stop .win-select { grid-column: 3; justify-self: start; } .plan-base { grid-template-columns: 22px 26px minmax(0, 1fr); } .plan-base .t { grid-column: 3; } }
+.planner-note { margin: 12px 18px 0; padding: 10px 14px; border-radius: 12px; background: var(--warm-soft); color: var(--warm); font-size: 14px; }

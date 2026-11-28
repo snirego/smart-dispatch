@@ -4,6 +4,7 @@ import { findOptions } from "@/lib/engine";
 import { fmtDay, fmtWindow } from "@/lib/time";
 import type { Place } from "@/lib/types";
 import { parseAvail } from "@/lib/avail";
+import { saveDayPlan } from "@/lib/workspace";
 
 type Body = {
   opId?: string;
@@ -38,7 +39,7 @@ export const POST = handle(async (req: Request) => {
   const moving = isMove ? snap.jobs.find((j) => j.id === b.rescheduleJobId) : undefined;
   if (isMove && !moving) throw new HttpError(404, "We couldn't find that appointment anymore.");
 
-  const base = { techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin, prefs: snap.prefs, excludeJobId: moving?.id, avail: parseAvail(b.avail) };
+  const base = { techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin, prefs: snap.prefs, excludeJobId: moving?.id, avail: parseAvail(b.avail), locked: snap.locked };
   const opt = findOptions({ ...base, onlyTechId: tech.id, onlyDay: b.day, limit: 50 }).find((o) => o.windowStart === Number(b.windowStart));
   if (!opt) throw new HttpError(409, "That time was just taken. Here are the best times now.", { options: findOptions({ ...base, limit: 6 }) });
 
@@ -57,6 +58,15 @@ export const POST = handle(async (req: Request) => {
       customer: name, phone, email: clean(b.customer?.email, 120) || undefined, address: clean(b.customer?.address, 200) || place.label,
       jobType: clean(b.jobType, 60) || undefined, notes: clean(b.customer?.notes, 1000) || undefined, match: opt.match,
     }));
+  }
+
+  // A day the office arranged by hand keeps its order, with the new stop where it was offered.
+  const key = `${tech.id}|${opt.day}`;
+  if (snap.locked.has(key)) await saveDayPlan(ws.id, tech.id, opt.day, opt.route.filter((s) => s.kind !== "base").map((s) => (s.kind === "new" ? jobId : s.id!)));
+  if (moving?.techId) {
+    const prevKey = `${moving.techId}|${moving.day}`;
+    const prev = snap.locked.get(prevKey);
+    if (prev && prevKey !== key) await saveDayPlan(ws.id, moving.techId, moving.day, prev.filter((id) => id !== moving.id));
   }
 
   const result = {

@@ -5,9 +5,8 @@ import { addDays, fmtDay, fmtDuration, fmtTime, fmtWindow } from "@/lib/time";
 import type { Job, Tech } from "@/lib/types";
 import { api, initials } from "./client";
 import { alertDialog, confirmDialog } from "./ui/confirm";
-import { googleMapsUrl } from "./MapView";
 
-type RouteInfo = { drive: number; before: number; stops: number; order: string[]; arrive: Record<string, number> };
+type RouteInfo = { drive: number; before: number; stops: number; order: string[]; arrive: Record<string, number>; locked?: boolean };
 type Data = { week: string; today: string; days: string[]; techs: Tech[]; jobs: Job[]; routes: Record<string, RouteInfo>; prefs: { windowLen: number; dayDriveLimit: number; jobsPerDay: number } };
 
 export default function Calendar({ canSetStatus }: { canSetStatus: boolean }) {
@@ -116,14 +115,13 @@ function Row({ t, data, weekJobs, weekDrive, onOpen }: { t: Tech; data: Data; we
           const ia = order.indexOf(a.id), ib = order.indexOf(b.id);
           return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.start - b.start;
         });
-        const stops = t.base ? [t.base, ...jobs.filter((j) => j.place).map((j) => j.place!), t.base] : [];
         const over = r && data.prefs.dayDriveLimit && r.drive > data.prefs.dayDriveLimit;
         return (
           <div key={d} className={`cell${d === data.today ? " today" : ""}`} style={{ ["--tc" as string]: t.color }}>
             {r && (
               <div className="drive">
                 <span style={over ? { color: "var(--warm)" } : undefined}>{fmtDuration(r.drive)} driving</span>
-                {stops.length > 2 && <a href={googleMapsUrl(stops)} target="_blank" rel="noopener noreferrer" title="Open this day's route in Google Maps">Route ↗</a>}
+                <Link href={`/route?tech=${encodeURIComponent(t.id)}&day=${d}`} title="Change the order of stops or a customer's window">{r.locked ? "Your order · Edit" : "Edit route"}</Link>
               </div>
             )}
             {jobs.map((j) => (
@@ -171,6 +169,7 @@ function Drawer({ job, tech, data, onClose, canSetStatus, onChanged }: { job: Jo
           {job.notes && <><dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{job.notes}</dd></>}
         </dl>
         {!past && job.place && <Link className="btn big block" href={moveHref}>Move appointment</Link>}
+        {tech && <Link className="btn ghost block" href={`/route?tech=${encodeURIComponent(tech.id)}&day=${job.day}`}>Plan {tech.name.split(" ")[0]}&apos;s day</Link>}
         {past && <p className="muted small">This appointment is in the past.</p>}
         <p className="muted small">Moving finds the best new time for this customer and re-plans both days' routes.</p>
         {canSetStatus && (
