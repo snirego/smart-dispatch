@@ -136,9 +136,9 @@ export default function Settings({ welcome }: { welcome: string | null }) {
             <span className="unit-label">% match</span>
           </div>
         </Pref>
-        <Pref title="When times are close, favor" help="Balanced works best for most companies.">
+        <Pref title="What matters more to you?" help="Earliest date: offer the customer the soonest visit, even if it adds some driving. Less driving: offer the time that fits best into a route, even if it is a few days later. Balanced works best for most companies.">
           <div className="seg" role="group" aria-label="Favor">
-            {([["balanced", "Balanced"], ["soonest", "Soonest"], ["least-driving", "Less driving"]] as const).map(([v, l]) => (
+            {([["balanced", "Balanced"], ["soonest", "Earliest date"], ["least-driving", "Less driving"]] as const).map(([v, l]) => (
               <button key={v} type="button" aria-pressed={prefs.priority === v} onClick={() => set("priority", v)}>{l}</button>
             ))}
           </div>
