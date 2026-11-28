@@ -21,16 +21,23 @@ export const POST = handle(async (req: Request) => {
   const ready = snap.techs.filter((t) => t.active && t.base);
   if (!ready.length) throw new HttpError(409, snap.techs.length ? "Set where your technicians start their day first (Settings)." : "Add your technicians first (Settings).", { needsSetup: true });
 
-  const options = findOptions({
+  const input = {
     techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin,
-    prefs: snap.prefs, excludeJobId: moving?.id, limit: 6, avail,
-  });
+    prefs: snap.prefs, excludeJobId: moving?.id, limit: 6,
+  };
+  let options = findOptions({ ...input, avail });
+  // Nothing fits the customer's hours: show the closest times anyway so the office can ask.
+  let outsideAvail: [number, number] | null = null;
+  if (avail && !options.length) {
+    options = findOptions(input).map((o) => ({ ...o, outside: true }));
+    if (options.length) outsideAvail = avail;
+  }
   const best = options[0];
   const sub = !best
-    ? { suggested: true, reason: avail ? `No technician can come while the customer is home in the next ${snap.prefs.horizonDays} days.` : `No technician has room in the next ${snap.prefs.horizonDays} days.` }
+    ? { suggested: true, reason: `No technician has room in the next ${snap.prefs.horizonDays} days.` }
     : best.match < snap.prefs.subBelow
-      ? { suggested: true, reason: `The best fit is only ${best.match}%: ${best.warnings[0] ?? "it's far from everyone's routes"}.` }
+      ? { suggested: true, reason: `The best technician fit is only ${best.match}%: ${best.warnings[0] ?? "it's far from everyone's routes"}.` }
       : { suggested: false, reason: best ? `Sent by the office. Best fit was ${best.match}%.` : "" };
 
-  return json({ place, duration, avail, options, sub, moving: moving ? { id: moving.id, customer: moving.customer, techId: moving.techId, day: moving.day, start: moving.start } : null });
+  return json({ place, duration, avail: outsideAvail ? null : avail, outsideAvail, subBelow: snap.prefs.subBelow, options, sub, moving: moving ? { id: moving.id, customer: moving.customer, techId: moving.techId, day: moving.day, start: moving.start } : null });
 });

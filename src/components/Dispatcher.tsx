@@ -13,10 +13,10 @@ type Change = { jobId: string; customer: string; label: string; from: number; to
 type Option = {
   techId: string; techName: string; techColor: string; day: string; windowStart: number; windowEnd: number; arrive: number;
   match: number; addedDriveMin: number; dayDriveMin: number; jobsThatDay: number; reason: string; route: Stop[];
-  changes: Change[]; warnings: string[];
+  changes: Change[]; warnings: string[]; outside?: boolean;
 };
 type Moving = { id: string; customer: string; techId: string | null; day: string; start: number };
-type Result = { place: Place; duration: number; avail: [number, number] | null; options: Option[]; sub: { suggested: boolean; reason: string }; moving: Moving | null };
+type Result = { place: Place; duration: number; avail: [number, number] | null; outsideAvail: [number, number] | null; subBelow: number; options: Option[]; sub: { suggested: boolean; reason: string }; moving: Moving | null };
 type Booked = { summary: string; warnings: string[]; option: Option; reordered: number; sub?: boolean };
 
 const DURATIONS = [30, 60, 90, 120, 180, 240];
@@ -47,7 +47,7 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
     try {
       const r = await api<Result>("/api/options", { body: { query: q, duration: dur, rescheduleJobId: move?.id, avail: av } });
       setRes(r); setSel(0);
-      if (!r.options.length) setSubMode(true);
+      setSubMode(r.sub.suggested && !move);
     } catch (e) {
       setRes(null);
       setError((e as Error).message);
@@ -130,30 +130,21 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
               <span className="muted small">{res.options.length ? `${res.options.length} good times found` : "No times found"}</span>
             </div>
 
-            {res.sub.suggested && !subMode && (
-              <div className="card subcard" role="status">
-                <b>This one may be better for a sub-contractor</b>
-                <p>{res.sub.reason}</p>
-                <div><button className="btn warm" type="button" onClick={() => setSubMode(true)}>Send to a sub-contractor</button></div>
-              </div>
+            {res.outsideAvail && res.options.length > 0 && (
+              <p className="note small" role="status">No technician can come while the customer is home ({fmtWindow(res.outsideAvail[0], res.outsideAvail[1])}). These are the closest times. Ask if any of them work.</p>
             )}
-
-            {subMode ? (
-              <SubForm place={res.place} reason={res.sub.reason || "Sent by the office."} onCancel={res.options.length ? () => setSubMode(false) : undefined} onDone={(b) => setBooked(b)} />
-            ) : (
-              <>
-                <div role="radiogroup" aria-label="Times to offer" className="col" style={{ gap: 16, marginTop: 6 }}>
-                  {shown.map((o, i) => (
-                    <OptionCard key={`${o.techId}${o.day}${o.windowStart}`} o={o} best={i === 0} selected={i === sel} onPick={() => setSel(i)} />
-                  ))}
-                </div>
-                {res.options.length > 3 && <button type="button" className="link" onClick={() => setMore(!more)} style={{ justifySelf: "start" }}>{more ? "Show fewer times" : "Show more times"}</button>}
-                {!res.sub.suggested && res.options.length > 0 && <button type="button" className="link small" onClick={() => setSubMode(true)} style={{ justifySelf: "start", color: "var(--muted)" }}>Send to a sub-contractor instead</button>}
-              </>
-            )}
+            <div role="radiogroup" aria-label="Times to offer" className="col" style={{ gap: 16, marginTop: 6 }}>
+              {res.sub.suggested && !move && <SubCard reason={res.sub.reason} best selected={subMode} onPick={() => setSubMode(true)} />}
+              {shown.map((o, i) => (
+                <OptionCard key={`${o.techId}${o.day}${o.windowStart}`} o={o} best={i === 0 && !res.sub.suggested} low={o.match < res.subBelow} selected={!subMode && i === sel} onPick={() => { setSel(i); setSubMode(false); }} />
+              ))}
+              {res.options.length > 3 && <button type="button" className="link" onClick={() => setMore(!more)} style={{ justifySelf: "start" }}>{more ? "Show fewer times" : "Show more times"}</button>}
+              {!res.sub.suggested && !move && <SubCard reason={res.sub.reason} selected={subMode} onPick={() => setSubMode(true)} />}
+            </div>
           </div>
 
           <div className="col">
+            {subMode && <SubForm place={res.place} reason={res.sub.reason || "Sent by the office."} onDone={(b) => setBooked(b)} />}
             {opt && !subMode && (
               <>
                 <div className="card mapcard">
@@ -179,7 +170,19 @@ export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move
 
 function pctClass(m: number) { return m >= 75 ? "" : m >= 50 ? " mid" : " low"; }
 
-function OptionCard({ o, best, selected, onPick }: { o: Option; best: boolean; selected: boolean; onPick: () => void }) {
+function SubCard({ reason, best, selected, onPick }: { reason: string; best?: boolean; selected: boolean; onPick: () => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={selected} aria-pressed={selected} className={`opt sub-opt${best ? " best-tag sug" : ""}`} onClick={onPick}>
+      <div className="row1">
+        <span className="av sub-av" aria-hidden>S</span>
+        <span className="when"><b>Send to a sub-contractor</b><span>{best ? "Suggested for this call" : "If none of these times work"}</span></span>
+      </div>
+      <p className="why">{best ? reason : "Pass this customer to one of your sub-contractors. It goes to your Sub-contractors list."}</p>
+    </button>
+  );
+}
+
+function OptionCard({ o, best, low, selected, onPick }: { o: Option; best: boolean; low?: boolean; selected: boolean; onPick: () => void }) {
   return (
     <button type="button" role="radio" aria-checked={selected} aria-pressed={selected} className={`opt${best ? " best-tag" : ""}`} onClick={onPick}>
       <div className="row1">
@@ -188,9 +191,11 @@ function OptionCard({ o, best, selected, onPick }: { o: Option; best: boolean; s
         <span className={`pct${pctClass(o.match)}`}><b>{o.match}%</b><small>match</small></span>
       </div>
       <p className="why">{o.reason}</p>
-      {(o.warnings.length > 0 || o.changes.length > 0) && (
+      {low && <p className="small" style={{ color: "var(--warm)", margin: 0 }}>Low fit. A sub-contractor may be better.</p>}
+      {(o.warnings.length > 0 || o.changes.length > 0 || o.outside) && (
         <div className="tags">
           {o.changes.length > 0 && <span className="chip acc">Re-plans the day's route</span>}
+          {o.outside && <span className="chip warm">Outside the customer's hours</span>}
           {o.warnings.map((w) => <span key={w} className="chip warm">{w}</span>)}
         </div>
       )}
@@ -276,7 +281,7 @@ function BookForm({ opt, res, duration, moving, onBooked, onTaken }: {
   );
 }
 
-function SubForm({ place, reason, onCancel, onDone }: { place: Place; reason: string; onCancel?: () => void; onDone: (b: Booked) => void }) {
+function SubForm({ place, reason, onDone }: { place: Place; reason: string; onDone: (b: Booked) => void }) {
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState(place.label);
@@ -308,7 +313,6 @@ function SubForm({ place, reason, onCancel, onDone }: { place: Place; reason: st
       {err && <p className="err" role="alert">{err}</p>}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <button className="btn warm" disabled={busy}>{busy ? <><span className="spin" />Saving</> : "Send to sub-contractor"}</button>
-        {onCancel && <button type="button" className="btn ghost" onClick={onCancel}>Back to times</button>}
       </div>
     </form>
   );

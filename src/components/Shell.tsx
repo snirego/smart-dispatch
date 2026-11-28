@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ShellInfo } from "@/lib/page";
+import ThemeToggle from "./ThemeToggle";
 
 export default function Shell({ info, children }: { info: ShellInfo; children: React.ReactNode }) {
   const path = usePathname();
@@ -30,6 +31,7 @@ export default function Shell({ info, children }: { info: ShellInfo; children: R
             ))}
           </nav>
           <span className={`status${info.isDemo ? " demo" : ""}`}><i />{info.isDemo ? "Demo" : info.crm ? `${info.company} · Workiz` : info.company}</span>
+          <ThemeToggle />
           <button className="link small" onClick={logout} style={{ color: "var(--muted)" }}>{info.isDemo ? "Exit demo" : "Log out"}</button>
         </div>
       </header>
