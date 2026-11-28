@@ -5,7 +5,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { DndContext, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { bestLoop, bestOrder, checkOrder, type PlanStop, type StopCheck } from "@/lib/dayplan";
+import { bestPlan, checkOrder, type DriveFn, type PlanStop, type StopCheck } from "@/lib/dayplan";
+import { driveMin as estDrive } from "@/lib/geo-core";
+import type { LatLng } from "@/lib/types";
 import { addDays, fmtDay, fmtDuration, fmtTime, fmtWindow } from "@/lib/time";
 import type { Place } from "@/lib/types";
 import { api, initials } from "./client";
@@ -21,6 +23,30 @@ type Data = {
   jobs: PJob[];
 };
 
+/** Minutes past a window we still treat as on time (same as booking). */
+const GRACE = 10;
+const ptKey = (p: LatLng) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
+
+/** Real road driving times between all stops, from the free OSRM router. Null if it's down. */
+async function roadTimes(points: LatLng[]): Promise<DriveFn | null> {
+  if (points.length < 2 || points.length > 60) return null;
+  try {
+    const coords = points.map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(";");
+    const res = await fetch(`https://router.project-osrm.org/table/v1/driving/${coords}?annotations=duration`, { signal: AbortSignal.timeout(8000) });
+    const data = await res.json();
+    const m = data?.durations as (number | null)[][] | undefined;
+    if (!m || m.length !== points.length) return null;
+    const idx = new Map(points.map((p, i) => [ptKey(p), i]));
+    // A couple of minutes on top of pure road time for parking and walking to the door.
+    return (a, b) => {
+      const i = idx.get(ptKey(a)), j = idx.get(ptKey(b));
+      const v = i != null && j != null ? m[i][j] : null;
+      if (i === j) return 0;
+      return v == null ? estDrive(a, b) : 2 + v / 60;
+    };
+  } catch { return null; }
+}
+
 export default function DayPlanner({ techId, day }: { techId: string; day: string }) {
   const router = useRouter();
   const [data, setData] = useState<Data | null>(null);
@@ -29,12 +55,14 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
   const [wins, setWins] = useState<Record<string, [number, number]>>({});
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [road, setRoad] = useState<DriveFn | null>(null);
 
   const load = useCallback(async () => {
     setErr(null);
     try {
       const d = await api<Data>(`/api/route?tech=${encodeURIComponent(techId)}&day=${day}`);
       setData(d); setOrder(d.jobs.map((j) => j.id)); setWins({});
+      if (d.tech.base) roadTimes([d.tech.base, ...d.jobs.map((j) => ({ lat: j.lat, lng: j.lng }))]).then((f) => setRoad(() => f));
     } catch (e) { setErr((e as Error).message); }
   }, [techId, day]);
   useEffect(() => { load(); }, [load]);
@@ -46,8 +74,20 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
     return { id, pt: { lat: j.lat, lng: j.lng }, window: wins[id] ?? j.window, dur: j.dur };
   }), [order, wins, byId]);
   const base = data?.tech.base ?? null;
-  const check = useMemo(() => (base && data ? checkOrder(base, data.dayStart, stops) : null), [base, data, stops]);
-  const saved = useMemo(() => (base && data ? checkOrder(base, data.dayStart, data.jobs.map((j) => ({ id: j.id, pt: { lat: j.lat, lng: j.lng }, window: j.window, dur: j.dur }))) : null), [base, data]);
+  const drive: DriveFn = road ?? estDrive;
+  const check = useMemo(() => (base && data ? checkOrder(base, data.dayStart, stops, drive) : null), [base, data, stops, drive]);
+  const savedStops: PlanStop[] = useMemo(() => (data?.jobs ?? []).map((j) => ({ id: j.id, pt: { lat: j.lat, lng: j.lng }, window: j.window, dur: j.dur })), [data]);
+  const saved = useMemo(() => (base && data ? checkOrder(base, data.dayStart, savedStops, drive) : null), [base, data, savedStops, drive]);
+  const lateCount = check ? check.stops.filter((c) => c.late > GRACE).length : 0;
+  // Could the day be a clean loop if a few customers moved to another window? Worked out
+  // for the day as saved, and offered once, up front.
+  const better = useMemo(() => {
+    if (!base || !data || savedStops.length < 3) return null;
+    const keep = bestPlan(base, data.dayStart, savedStops, data.windows, drive);
+    const move = bestPlan(base, data.dayStart, savedStops, data.windows, drive, { changeCost: 5 });
+    if (!move.changes || keep.cost - move.cost < 8) return null;
+    return { ...move, saves: Math.round(keep.drive - move.drive), uncross: keep.crossings > move.crossings };
+  }, [base, data, savedStops, drive]);
   const dirty = !!data && (order.join() !== data.jobs.map((j) => j.id).join() || Object.keys(wins).length > 0);
 
   const sensors = useSensors(
@@ -62,33 +102,33 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
 
   const suggest = () => {
     if (!base || !data) return;
-    const next = bestOrder(base, data.dayStart, stops);
-    const now = checkOrder(base, data.dayStart, stops);
-    const after = checkOrder(base, data.dayStart, next.map((id) => stops.find((s) => s.id === id)!));
-    if (next.join() === order.join()) { setToast("This is already the best order."); return; }
-    setOrder(next);
-    const saves = Math.round(now.drive - after.drive);
-    setToast(after.lateCount < now.lateCount ? "Done. Fewer customers will be late." : saves > 0 ? `Done. This saves about ${saves} min of driving.` : "Done. Everyone is inside their window.");
+    const now = checkOrder(base, data.dayStart, stops, drive);
+    const r = bestPlan(base, data.dayStart, stops, data.windows, drive);
+    if (r.order.join() === order.join()) { setToast("This is already the best order for these windows."); return; }
+    setOrder(r.order);
+    const saves = Math.round(now.drive - r.drive);
+    setToast(r.lateMin < now.lateMin - 0.5 ? "Done. Fewer customers will be late." : saves > 0 ? `Done. This saves about ${saves} min of driving.` : "Done. The route no longer doubles back.");
   };
 
+  const applyMoves = (r: { order: string[]; windows: Record<string, [number, number]> }, saves: number) => {
+    setOrder(r.order); setWins(r.windows);
+    const n = Object.keys(r.windows).length;
+    setToast(`${saves > 0 ? `Saves about ${saves} min of driving. ` : ""}${n ? `${n} customer${n > 1 ? "s" : ""} get a new window (in orange). Call them, then save.` : ""}`);
+  };
   const rethink = () => {
     if (!base || !data) return;
     const orig = new Map(data.jobs.map((j) => [j.id, j.window]));
-    const r = bestLoop(base, data.dayStart, stops.map((s) => ({ ...s, window: orig.get(s.id)! })), data.windows);
-    const now = checkOrder(base, data.dayStart, stops);
-    const next: Record<string, [number, number]> = {};
-    for (const [id, w] of Object.entries(r.windows)) { const o = orig.get(id)!; if (o[0] !== w[0] || o[1] !== w[1]) next[id] = w; }
-    const after = checkOrder(base, data.dayStart, r.order.map((id) => ({ ...stops.find((s) => s.id === id)!, window: next[id] ?? orig.get(id)! })));
-    const saves = Math.round(now.drive - after.drive);
-    if (saves < 5) { setToast("The current route is already close to the shortest one."); return; }
-    setOrder(r.order); setWins(next);
-    const n = Object.keys(next).length;
-    setToast(`Saves about ${saves} min of driving. ${n ? `${n} customer${n > 1 ? "s" : ""} get a new window (in orange). Call them, then save.` : ""}`);
+    const from = stops.map((s) => ({ ...s, window: orig.get(s.id)! }));
+    const now = checkOrder(base, data.dayStart, stops, drive);
+    const r = bestPlan(base, data.dayStart, from, data.windows, drive, { changeCost: 5 });
+    const keep = bestPlan(base, data.dayStart, from, data.windows, drive);
+    if (!r.changes || keep.cost - r.cost < 3) { setToast("Moving customers to other windows wouldn't make this day better."); return; }
+    applyMoves(r, Math.round(now.drive - r.drive));
   };
 
   const save = async (lock: boolean) => {
     if (!data) return;
-    if (check && check.lateCount > 0 && !(await confirmDialog({ title: `${check.lateCount} customer${check.lateCount > 1 ? "s" : ""} would be late`, text: "Save this order anyway? You may want to call them first.", ok: "Save anyway" }))) return;
+    if (lateCount > 0 && !(await confirmDialog({ title: `${lateCount} customer${lateCount > 1 ? "s" : ""} would be late`, text: "Save this order anyway? You may want to call them first.", ok: "Save anyway" }))) return;
     setBusy(true);
     try {
       const r = await api<{ changed: number; warnings: string[] }>("/api/route", { body: { techId: data.tech.id, day: data.day, order, windows: wins, lock } });
@@ -149,7 +189,16 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
           </div>
 
           {Object.keys(wins).length > 0 && <p className="planner-note" role="status">{Object.keys(wins).length} customer{Object.keys(wins).length > 1 ? "s" : ""} would get a new window (in orange). Call them before you save.</p>}
-          {check && check.lateCount > 0 && <p className="planner-warn" role="status">{check.lateCount} customer{check.lateCount > 1 ? "s" : ""} would be late for their window. Drag stops, change a window, or press <b>Suggest best order</b>.</p>}
+          {better && !dirty && (
+            <div className="planner-better" role="status">
+              <div>
+                <b>{t.name.split(" ")[0]} could drive one clean loop{better.saves > 0 ? ` and save about ${better.saves} min` : ""}.</b>
+                <span>Move {Object.keys(better.windows).length === 1 ? "one customer" : `${Object.keys(better.windows).length} customers`} to another window: {Object.entries(better.windows).map(([id, w]) => `${byId.get(id)?.customer} to ${fmtWindow(w[0], w[1])}`).join(", ")}.</span>
+              </div>
+              <Button size="sm" onClick={() => applyMoves(better, better.saves)}>Show me</Button>
+            </div>
+          )}
+          {check && lateCount > 0 && <p className="planner-warn" role="status">{lateCount} customer{lateCount > 1 ? "s" : ""} would be late for their window. Drag stops, change a window, or press <b>Suggest best order</b>.</p>}
 
           {base && (
             <ol className="plan-stops">
@@ -169,7 +218,7 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
 
           <div className="planner-actions">
             <Button variant="secondary" onClick={suggest} disabled={stops.length < 2 || busy} title="Best order without changing anyone's window">Suggest best order</Button>
-            <Button variant="secondary" onClick={rethink} disabled={stops.length < 2 || busy} title="Shortest route, moving customers to other windows if needed">Shortest route (new windows)</Button>
+            <Button variant="secondary" onClick={rethink} disabled={stops.length < 2 || busy} title="Shortest route, moving customers to other windows if needed">Best route (new windows)</Button>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginLeft: "auto" }}>
               {dirty && <Button variant="ghost" onClick={() => { setOrder(data.jobs.map((j) => j.id)); setWins({}); }} disabled={busy}>Undo changes</Button>}
               <Button onClick={() => save(true)} loading={busy} disabled={!dirty}>Save route</Button>
@@ -177,7 +226,7 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
           </div>
           {data.locked && !dirty && (
             <p className="muted small" style={{ padding: "0 18px 16px" }}>
-              You arranged this day by hand. <button className="link small" onClick={async () => { if (await confirmDialog({ title: "Let Smart Dispatch plan this day?", text: "It will put the stops in the best order and keep re-planning the day as new jobs come in.", ok: "Yes, plan it" })) { const next = base ? bestOrder(base, data.dayStart, stops) : order; setOrder(next); setBusy(true); try { await api("/api/route", { body: { techId: t.id, day: data.day, order: next, windows: wins, lock: false } }); setToast("Smart Dispatch is planning this day again."); await load(); } finally { setBusy(false); } } }}>Let Smart Dispatch plan it again</button>
+              You arranged this day by hand. <button className="link small" onClick={async () => { if (await confirmDialog({ title: "Let Smart Dispatch plan this day?", text: "It will put the stops in the best order and keep re-planning the day as new jobs come in.", ok: "Yes, plan it" })) { const next = base ? bestPlan(base, data.dayStart, stops, data.windows, drive).order : order; setOrder(next); setBusy(true); try { await api("/api/route", { body: { techId: t.id, day: data.day, order: next, windows: wins, lock: false } }); setToast("Smart Dispatch is planning this day again."); await load(); } finally { setBusy(false); } } }}>Let Smart Dispatch plan it again</button>
             </p>
           )}
         </div>
@@ -198,7 +247,8 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
 function StopRow({ job, n, win, c, options, onWindow, changed }: { job: PJob; n: number; win: [number, number]; c: StopCheck; options: { value: string; label: string }[]; onWindow: (v: string) => void; changed: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: job.id });
   const style = { transform: CSS.Transform.toString(transform), transition };
-  const late = c.late > 0.5;
+  const late = c.late > GRACE;
+  const bitLate = !late && c.late > 0.5;
   return (
     <li ref={setNodeRef} style={style} className={`plan-stop${isDragging ? " dragging" : ""}${late ? " late" : ""}`}>
       <button type="button" className="grip" aria-label={`Move ${job.customer}. Use arrow keys after pressing space.`} {...attributes} {...listeners}>
@@ -208,6 +258,7 @@ function StopRow({ job, n, win, c, options, onWindow, changed }: { job: PJob; n:
       <span className="stop-name">
         <b>{job.customer}</b> · {job.label.split(",")[0]}
         {late ? <small className="late-note">About {Math.round(c.late)} min after their window</small>
+          : bitLate ? <small className="late-note soft">A few minutes after their window (OK)</small>
           : <small className="eta">Arrives about {fmtTime(c.arrive)}, done by {fmtTime(c.leave)}{c.wait >= 20 ? ` · waits ${Math.round(c.wait)} min for the window` : ""}</small>}
       </span>
       <span className={`win-select${changed ? " changed" : ""}`}>

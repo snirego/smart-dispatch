@@ -135,3 +135,17 @@ test("arrival text: short range follows the planned arrival inside the booked wi
   assert.deepEqual(narrowWindow(500, [480, 540]), [480, 540]); // short window kept as is
   assert.deepEqual(narrowWindow(500, w, 120), [480, 600]);
 });
+
+test("day planner: offers the technician's clean loop when one window change allows it", async () => {
+  const { bestPlan } = await import("../src/lib/dayplan");
+  const z = (s: string) => zipPlace(s)!;
+  const M: [number, number] = [480, 660], A: [number, number] = [660, 840];
+  const st = ([["c1", "20832", M], ["c2", "21794", M], ["c3", "21042", M], ["c5", "21075", A], ["c4", "21770", A]] as const).map(([id, zip, w]) => ({ id, pt: z(zip), window: w as [number, number], dur: 60 }));
+  const W: [number, number][] = [[480, 660], [660, 840], [840, 1020]];
+  const keep = bestPlan(z("20879"), 480, st, W);
+  const move = bestPlan(z("20879"), 480, st, W, undefined, { changeCost: 5 });
+  assert.equal(keep.lateMin < 11, true);
+  assert.equal(move.crossings, 0);
+  assert.ok(["c1,c5,c3,c2,c4", "c4,c2,c3,c5,c1"].includes(move.order.join()), move.order.join());
+  assert.ok(keep.cost - move.cost >= 8);
+});
