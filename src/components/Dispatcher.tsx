@@ -1,0 +1,305 @@
+"use client";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fmtDay, fmtDuration, fmtTime, fmtWindow } from "@/lib/time";
+import type { Place, Stop } from "@/lib/types";
+import { api, ApiError, initials, opId } from "./client";
+import { googleMapsUrl, type MapRoute } from "./MapView";
+
+const MapView = dynamic(() => import("./MapView"), { ssr: false, loading: () => <div className="map" /> });
+
+type Change = { jobId: string; customer: string; label: string; from: number; to: number };
+type Option = {
+  techId: string; techName: string; techColor: string; day: string; windowStart: number; windowEnd: number; arrive: number;
+  match: number; addedDriveMin: number; dayDriveMin: number; jobsThatDay: number; reason: string; route: Stop[];
+  changes: Change[]; warnings: string[];
+};
+type Moving = { id: string; customer: string; techId: string | null; day: string; start: number };
+type Result = { place: Place; duration: number; options: Option[]; sub: { suggested: boolean; reason: string }; moving: Moving | null };
+type Booked = { summary: string; warnings: string[]; option: Option; reordered: number; sub?: boolean };
+
+const DURATIONS = [30, 60, 90, 120, 180, 240];
+
+export default function Dispatcher({ mode, defaultDuration, tryZips, move }: {
+  mode: "demo" | "workiz"; defaultDuration: number; tryZips: string[];
+  move?: { id: string; q: string; duration: number; customer: string };
+}) {
+  const [query, setQuery] = useState(move?.q ?? "");
+  const [duration, setDuration] = useState(move?.duration ?? defaultDuration);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [res, setRes] = useState<Result | null>(null);
+  const [sel, setSel] = useState(0);
+  const [more, setMore] = useState(false);
+  const [booked, setBooked] = useState<Booked | null>(null);
+  const [subMode, setSubMode] = useState(false);
+  const [roadMin, setRoadMin] = useState<number | null>(null);
+  const qRef = useRef<HTMLInputElement>(null);
+
+  const search = useCallback(async (q: string, dur = duration) => {
+    if (!q.trim()) { setError("Type the customer's zip code or address."); qRef.current?.focus(); return; }
+    setBusy(true); setError(null); setBooked(null); setSubMode(false); setMore(false);
+    try {
+      const r = await api<Result>("/api/options", { body: { query: q, duration: dur, rescheduleJobId: move?.id } });
+      setRes(r); setSel(0);
+      if (!r.options.length) setSubMode(true);
+    } catch (e) {
+      setRes(null);
+      setError((e as Error).message);
+    } finally { setBusy(false); }
+  }, [duration, move?.id]);
+
+  useEffect(() => { if (move?.q) search(move.q, move.duration); else qRef.current?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const reset = () => { setRes(null); setBooked(null); setSubMode(false); setQuery(""); setError(null); window.history.replaceState(null, "", "/dispatch"); setTimeout(() => qRef.current?.focus(), 0); };
+
+  const opt = res?.options[sel];
+  const route: MapRoute | null = useMemo(() => {
+    if (!opt) return null;
+    let n = 0;
+    return { color: opt.techColor, initials: initials(opt.techName), stops: opt.route.map((s) => ({ ...s, n: s.kind === "base" ? undefined : ++n })) };
+  }, [opt]);
+  const onRoad = useCallback((m: number | null) => setRoadMin(m), []);
+
+  if (booked) return <Success booked={booked} mode={mode} onNext={reset} moving={!!move} />;
+
+  const shown = res ? res.options.slice(0, more ? 6 : 3) : [];
+
+  return (
+    <>
+      {move && (
+        <div className="moving note">
+          <span>Moving <b>{move.customer}</b>'s appointment. Pick a new time below.</span>
+          <Link href="/calendar" className="link">Cancel</Link>
+        </div>
+      )}
+      <form className="card search" onSubmit={(e) => { e.preventDefault(); search(query); }}>
+        <label className="field">
+          <span>Customer's zip code or address</span>
+          <input ref={qRef} className="input q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. 21212 or 12 Main St, Towson MD" autoComplete="off" enterKeyHint="search" aria-describedby={error ? "search-err" : undefined} />
+        </label>
+        <label className="field">
+          <span>How long?</span>
+          <select className="input" value={duration} onChange={(e) => { const d = Number(e.target.value); setDuration(d); if (res) search(query, d); }} style={{ height: 56, fontSize: 17, fontWeight: 600 }}>
+            {[...new Set([...DURATIONS, duration])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{fmtDuration(d).replace(" 00m", "h")}</option>)}
+          </select>
+        </label>
+        <button className="btn big" disabled={busy} style={{ height: 56 }}>{busy ? <><span className="spin" />Checking routes</> : "Find the best time"}</button>
+        {mode === "demo" && !res && (
+          <div className="tries"><span>Try a Maryland zip:</span>{tryZips.map((z) => <button type="button" key={z} onClick={() => { setQuery(z); search(z); }}>{z}</button>)}</div>
+        )}
+      </form>
+
+      {error && <p className="err" id="search-err" role="alert" style={{ marginTop: 14 }}>{error}{/Set where/.test(error) && <> <Link href="/settings">Open Settings</Link></>}</p>}
+
+      {res && (
+        <div className="results">
+          <div className="col">
+            <div className="place">
+              <h2>{res.place.label}</h2>
+              <span className="muted small">{res.options.length ? `${res.options.length} good times found` : "No times found"}</span>
+            </div>
+
+            {res.sub.suggested && !subMode && (
+              <div className="card subcard" role="status">
+                <b>This one may be better for a sub-contractor</b>
+                <p>{res.sub.reason}</p>
+                <div><button className="btn warm" type="button" onClick={() => setSubMode(true)}>Send to a sub-contractor</button></div>
+              </div>
+            )}
+
+            {subMode ? (
+              <SubForm place={res.place} reason={res.sub.reason || "Sent by the office."} onCancel={res.options.length ? () => setSubMode(false) : undefined} onDone={(b) => setBooked(b)} />
+            ) : (
+              <>
+                <div role="radiogroup" aria-label="Times to offer" className="col" style={{ gap: 16, marginTop: 6 }}>
+                  {shown.map((o, i) => (
+                    <OptionCard key={`${o.techId}${o.day}${o.windowStart}`} o={o} best={i === 0} selected={i === sel} onPick={() => setSel(i)} />
+                  ))}
+                </div>
+                {res.options.length > 3 && <button type="button" className="link" onClick={() => setMore(!more)} style={{ justifySelf: "start" }}>{more ? "Show fewer times" : "Show more times"}</button>}
+                {!res.sub.suggested && res.options.length > 0 && <button type="button" className="link small" onClick={() => setSubMode(true)} style={{ justifySelf: "start", color: "var(--muted)" }}>Send to a sub-contractor instead</button>}
+              </>
+            )}
+          </div>
+
+          <div className="col">
+            {opt && !subMode && (
+              <>
+                <div className="card mapcard">
+                  <div className="route-head">
+                    <div>
+                      <b>{opt.techName.split(" ")[0]}'s route · {fmtDay(opt.day)}</b>
+                      <div className="muted small">{fmtDuration(opt.dayDriveMin)} driving{opt.addedDriveMin > 0 ? `, +${opt.addedDriveMin} min for this call` : ""}{roadMin ? ` · ${fmtDuration(roadMin)} by road` : ""}</div>
+                    </div>
+                    <a className="btn ghost" href={googleMapsUrl(opt.route)} target="_blank" rel="noopener noreferrer">Open in Google Maps ↗</a>
+                  </div>
+                  <MapView route={route} onRoadTime={onRoad} />
+                  <RouteList route={opt.route} color={opt.techColor} />
+                </div>
+                <BookForm key={`${opt.techId}${opt.day}${opt.windowStart}`} opt={opt} res={res} duration={res.duration} moving={move} onBooked={setBooked} onTaken={(options) => { setRes({ ...res, options }); setSel(0); }} />
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function pctClass(m: number) { return m >= 75 ? "" : m >= 50 ? " mid" : " low"; }
+
+function OptionCard({ o, best, selected, onPick }: { o: Option; best: boolean; selected: boolean; onPick: () => void }) {
+  return (
+    <button type="button" role="radio" aria-checked={selected} aria-pressed={selected} className={`opt${best ? " best-tag" : ""}`} onClick={onPick}>
+      <div className="row1">
+        <span className="av" style={{ ["--tc" as string]: o.techColor }}>{initials(o.techName)}</span>
+        <span className="when"><b>{fmtDay(o.day)}, {fmtWindow(o.windowStart, o.windowEnd)}</b><span>{o.techName} · {o.jobsThatDay ? `${o.jobsThatDay} other job${o.jobsThatDay > 1 ? "s" : ""} that day` : "open day"}</span></span>
+        <span className={`pct${pctClass(o.match)}`}><b>{o.match}%</b><small>match</small></span>
+      </div>
+      <p className="why">{o.reason}</p>
+      {(o.warnings.length > 0 || o.changes.length > 0) && (
+        <div className="tags">
+          {o.changes.length > 0 && <span className="chip acc">Re-plans the day's route</span>}
+          {o.warnings.map((w) => <span key={w} className="chip warm">{w}</span>)}
+        </div>
+      )}
+    </button>
+  );
+}
+
+function RouteList({ route, color }: { route: Stop[]; color: string }) {
+  let n = 0;
+  return (
+    <ol className="stops" style={{ ["--tc" as string]: color }}>
+      {route.map((s, i) => {
+        const isBase = s.kind === "base";
+        const num = isBase ? null : ++n;
+        return (
+          <li key={i} className={s.kind === "new" ? "new" : undefined}>
+            <span className={`dot${isBase ? " base" : ""}`}>{isBase ? "⌂" : num}</span>
+            <span>{s.kind === "new" ? `New customer · ${s.label}` : isBase ? `${i === 0 ? "Starts" : "Ends"} at ${s.label}` : `${s.customer ? `${s.customer} · ` : ""}${s.label}`}</span>
+            <span className="t">{s.arrive != null ? fmtTime(s.arrive) : i === 0 && s.leave != null ? fmtTime(s.leave) : ""}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function BookForm({ opt, res, duration, moving, onBooked, onTaken }: {
+  opt: Option; res: Result; duration: number; moving?: { id: string; customer: string };
+  onBooked: (b: Booked) => void; onTaken: (o: Option[]) => void;
+}) {
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState(res.place.precision === "address" ? res.place.label : "");
+  const [jobType, setJobType] = useState("");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const op = useRef(opId());
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true); setErr(null);
+    try {
+      const r = await api<Booked>("/api/book", { body: {
+        opId: op.current, techId: opt.techId, day: opt.day, windowStart: opt.windowStart, duration, place: res.place, jobType,
+        rescheduleJobId: moving?.id, customer: { name, phone, address, notes },
+      } });
+      onBooked(r);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && Array.isArray(e.data.options)) onTaken(e.data.options as Option[]);
+      setErr((e as Error).message);
+      op.current = opId();
+    } finally { setBusy(false); }
+  };
+
+  const first = opt.techName.split(" ")[0];
+  const label = `${moving ? "Move to" : "Book"} ${first} · ${fmtDay(opt.day)}, ${fmtWindow(opt.windowStart, opt.windowEnd)}`;
+  return (
+    <form className="card book" onSubmit={submit}>
+      <h3>{moving ? `Move ${moving.customer}'s appointment` : "Book it"}</h3>
+      {opt.changes.length > 0 && (
+        <p className="ok small" style={{ fontWeight: 500 }}>
+          To fit this in, {first}'s route that day is re-planned: {opt.changes.map((c) => `${c.customer || c.label} moves to about ${fmtTime(c.to)}`).join(", ")}. Every customer still gets the arrival window they were promised.
+        </p>
+      )}
+      {!moving && (
+        <>
+          <div className="grid2">
+            <label className="field"><span>Customer name</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" required /></label>
+            <label className="field"><span>Phone</span><input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="off" required /></label>
+          </div>
+          <label className="field"><span>Street address</span><input className="input" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={`Street, ${res.place.label}`} autoComplete="off" /></label>
+          <div className="grid2">
+            <label className="field"><span>Job type <small>(optional)</small></span><input className="input" value={jobType} onChange={(e) => setJobType(e.target.value)} placeholder="e.g. Chimney sweep" /></label>
+            <label className="field"><span>Notes <small>(optional)</small></span><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Gate code, dog, etc." /></label>
+          </div>
+        </>
+      )}
+      {err && <p className="err" role="alert">{err}</p>}
+      <button className="btn big block" disabled={busy}>{busy ? <><span className="spin" />{moving ? "Moving" : "Booking"}</> : label}</button>
+      <p className="muted small" style={{ textAlign: "center" }}>Tell the customer: "{first} will arrive between {fmtTime(opt.windowStart)} and {fmtTime(opt.windowEnd)} on {fmtDay(opt.day, true)}."</p>
+    </form>
+  );
+}
+
+function SubForm({ place, reason, onCancel, onDone }: { place: Place; reason: string; onCancel?: () => void; onDone: (b: Booked) => void }) {
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState(place.label);
+  const [jobType, setJobType] = useState("");
+  const [notes, setNotes] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const op = useRef(opId());
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(null);
+    try {
+      const r = await api<{ lead: { customer: string }; warning?: string }>("/api/sub", { body: { opId: op.current, name, phone, address, jobType, notes, reason } });
+      onDone({ summary: `${r.lead.customer} was sent to a sub-contractor`, warnings: r.warning ? [r.warning] : [], option: null as unknown as Option, reordered: 0, sub: true });
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <form className="card book subcard" onSubmit={submit}>
+      <b>Send to a sub-contractor</b>
+      <p className="small">{reason} We'll label it "Sub-contractor" so it can be passed on.</p>
+      <div className="grid2">
+        <label className="field"><span>Customer name</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} required /></label>
+        <label className="field"><span>Phone</span><input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" required /></label>
+      </div>
+      <label className="field"><span>Address</span><input className="input" value={address} onChange={(e) => setAddress(e.target.value)} /></label>
+      <div className="grid2">
+        <label className="field"><span>Job type <small>(optional)</small></span><input className="input" value={jobType} onChange={(e) => setJobType(e.target.value)} /></label>
+        <label className="field"><span>Notes <small>(optional)</small></span><input className="input" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+      </div>
+      {err && <p className="err" role="alert">{err}</p>}
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <button className="btn warm" disabled={busy}>{busy ? <><span className="spin" />Saving</> : "Send to sub-contractor"}</button>
+        {onCancel && <button type="button" className="btn ghost" onClick={onCancel}>Back to times</button>}
+      </div>
+    </form>
+  );
+}
+
+function Success({ booked, mode, onNext, moving }: { booked: Booked; mode: "demo" | "workiz"; onNext: () => void; moving: boolean }) {
+  const o = booked.option;
+  return (
+    <div className="card success" role="status">
+      <div className="tick" aria-hidden>✓</div>
+      <h2>{booked.sub ? "Sent to a sub-contractor" : moving ? "Appointment moved" : "Booked"}</h2>
+      <p style={{ fontSize: 19 }}>{booked.summary}</p>
+      {!booked.sub && <p className="muted">{mode === "demo" ? "Saved in the demo calendar." : "It's in Workiz now."}{booked.reordered ? ` The route that day was re-planned around it (${booked.reordered} stop${booked.reordered > 1 ? "s" : ""} re-ordered, all still inside their windows).` : ""}</p>}
+      {booked.sub && <p className="muted">You'll find it under Settings, Sub-contractor leads{mode === "workiz" ? ", and in Workiz as a lead" : ""}.</p>}
+      {booked.warnings.map((w) => <p key={w} className="note">{w}</p>)}
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }}>
+        <button className="btn big" onClick={onNext} autoFocus>Next call</button>
+        {o && <a className="btn ghost big" href={googleMapsUrl(o.route)} target="_blank" rel="noopener noreferrer">Route in Google Maps ↗</a>}
+        <Link className="btn ghost big" href="/calendar">See calendar</Link>
+      </div>
+    </div>
+  );
+}
