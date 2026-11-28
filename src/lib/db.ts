@@ -102,6 +102,17 @@ create table if not exists day_plans (
   updated_at timestamptz not null default now(),
   primary key (ws_id, tech_id, day)
 );
+
+-- The short arrival range texted to a customer the day before (so a later change can be flagged).
+create table if not exists notices (
+  ws_id uuid not null references workspaces(id) on delete cascade,
+  job_id text not null,
+  day text not null,
+  win_start int not null,
+  win_end int not null,
+  sent_at timestamptz not null default now(),
+  primary key (ws_id, job_id, day)
+);
 `;
 
 /** Shared connection, schema created on first use (idempotent). */

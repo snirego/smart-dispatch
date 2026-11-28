@@ -124,3 +124,14 @@ test("day planner: best order never has more late minutes than the time-sorted o
     if (b.lateMin === a.lateMin) assert.ok(b.drive <= a.drive + 0.01);
   }
 });
+
+test("arrival text: short range follows the planned arrival inside the booked window", async () => {
+  const { narrowWindow } = await import("../src/lib/dayplan");
+  const w: [number, number] = [480, 660]; // 8 - 11
+  assert.deepEqual(narrowWindow(480, w), [480, 540]); // first stop: 8 - 9
+  assert.deepEqual(narrowWindow(580, w), [540, 600]); // 9:40: 9 - 10
+  assert.deepEqual(narrowWindow(640, w), [600, 660]); // 10:40: stays inside, 10 - 11
+  assert.deepEqual(narrowWindow(700, w), [660, 720]); // running late: not clamped
+  assert.deepEqual(narrowWindow(500, [480, 540]), [480, 540]); // short window kept as is
+  assert.deepEqual(narrowWindow(500, w, 120), [480, 600]);
+});

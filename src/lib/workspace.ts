@@ -135,3 +135,21 @@ export async function saveDayPlan(wsId: string, techId: string, day: string, ord
     insert into day_plans (ws_id, tech_id, day, job_order) values (${wsId}, ${techId}, ${day}, ${order})
     on conflict (ws_id, tech_id, day) do update set job_order = excluded.job_order, updated_at = now()`;
 }
+
+export type Notice = { start: number; end: number; sentAt: string };
+
+export async function loadNotices(wsId: string, day: string): Promise<Map<string, Notice>> {
+  const sql = await db();
+  const rows = await sql<{ job_id: string; win_start: number; win_end: number; sent_at: Date }[]>`
+    select job_id, win_start, win_end, sent_at from notices where ws_id = ${wsId} and day = ${day}`;
+  return new Map(rows.map((r) => [r.job_id, { start: r.win_start, end: r.win_end, sentAt: new Date(r.sent_at).toISOString() }]));
+}
+
+/** Record that a customer was texted this range, or forget it (null). */
+export async function saveNotice(wsId: string, jobId: string, day: string, win: [number, number] | null) {
+  const sql = await db();
+  if (!win) { await sql`delete from notices where ws_id = ${wsId} and job_id = ${jobId} and day = ${day}`; return; }
+  await sql`
+    insert into notices (ws_id, job_id, day, win_start, win_end) values (${wsId}, ${jobId}, ${day}, ${win[0]}, ${win[1]})
+    on conflict (ws_id, job_id, day) do update set win_start = excluded.win_start, win_end = excluded.win_end, sent_at = now()`;
+}

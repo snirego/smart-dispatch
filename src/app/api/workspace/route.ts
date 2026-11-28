@@ -2,7 +2,7 @@ import { HttpError, clean, handle, json, readJson, requireWorkspace } from "@/li
 import { snapshot } from "@/lib/data";
 import { geocode } from "@/lib/geo";
 import { isValidTz } from "@/lib/time";
-import { DEFAULT_PREFS, type Place, type Prefs } from "@/lib/types";
+import { DEFAULT_NOTIFY_TEXT, DEFAULT_PREFS, type Place, type Prefs } from "@/lib/types";
 import { addTech, updateTech, updateWorkspace } from "@/lib/workspace";
 
 export const GET = handle(async () => {
@@ -52,6 +52,8 @@ export const PUT = handle(async (req: Request) => {
       dayStart,
       dayEnd: Math.max(dayStart + 60, num(p.dayEnd, 60, 1440, DEFAULT_PREFS.dayEnd)),
       workDays,
+      notifyLen: [30, 60, 90, 120].includes(Number(p.notifyLen)) ? Number(p.notifyLen) : 60,
+      notifyText: typeof p.notifyText === "string" && p.notifyText.trim() ? p.notifyText.trim().slice(0, 600) : DEFAULT_NOTIFY_TEXT,
     } });
   }
   if (body.tz) { if (!isValidTz(body.tz)) throw new HttpError(400, "That time zone isn't valid."); await updateWorkspace(ws.id, { tz: body.tz }); }

@@ -11,6 +11,7 @@ export default function Shell({ info, children }: { info: ShellInfo; children: R
     { href: "/dispatch", label: "Book a call" },
     { href: "/calendar", label: "Calendar" },
     { href: "/jobs", label: "Jobs" },
+    { href: "/messages", label: "Texts" },
     { href: "/subcontractors", label: "Sub-contractors", badge: info.newSubs },
     { href: "/settings", label: "Settings" },
   ];

@@ -117,3 +117,18 @@ export function bestLoop(base: LatLng, dayStart: number, stops: PlanStop[], wind
   const pick = rev.changes < fwd.changes ? rev : fwd;
   return { order: pick.order, windows: pick.windows };
 }
+
+/**
+ * The short arrival range to text a customer the day before, e.g. 8 - 9 AM inside a promised
+ * 8 - 11 AM window. The planned arrival sits a quarter of the way in, on half-hour marks, and
+ * the range never leaves the promised window unless the technician is already running late.
+ */
+export function narrowWindow(arrive: number, promised: [number, number] | null | undefined, len = 60): [number, number] {
+  let s = Math.floor((arrive - len / 4) / 30) * 30;
+  if (promised && arrive <= promised[1]) {
+    const [a, b] = promised;
+    if (b - a <= len) return [a, b];
+    s = Math.min(Math.max(s, a), b - len);
+  }
+  return [s, s + len];
+}

@@ -52,7 +52,7 @@ export function fmtTime(min: number): string {
 }
 
 export function fmtWindow(a: number, b: number): string {
-  const sameHalf = (a < 720) === (b <= 720) ;
+  const sameHalf = (a % 1440 < 720) === (b % 1440 < 720) && b - a < 720;
   const left = fmtTime(a);
   return sameHalf ? `${left.replace(/ (AM|PM)$/, "")} - ${fmtTime(b)}` : `${left} - ${fmtTime(b)}`;
 }

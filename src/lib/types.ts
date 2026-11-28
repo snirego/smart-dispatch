@@ -104,11 +104,18 @@ export type Prefs = {
   dayStart: number;
   dayEnd: number;
   workDays: number[];
+  /** Length of the short arrival range texted to customers the day before, minutes. */
+  notifyLen: number;
+  /** The day-before text. {name} {company} {tech} {day} {time} are filled in. */
+  notifyText: string;
 };
+
+export const DEFAULT_NOTIFY_TEXT = "Hi {name}, this is {company}. {tech} will be at your place {day} between {time}. Reply to this message if that doesn't work for you.";
 
 export const DEFAULT_PREFS: Prefs = {
   legLimit: 45, legUnit: "min", jobsPerDay: 5, dayDriveLimit: 240, radius: 60, distUnit: "mi", windowLen: 120, windows: [],
   duration: 60, horizonDays: 14, subBelow: 40, priority: "balanced", dayStart: 480, dayEnd: 1080, workDays: [1, 2, 3, 4, 5],
+  notifyLen: 60, notifyText: DEFAULT_NOTIFY_TEXT,
 };
 
 export type SubLeadStatus = "new" | "sent" | "done";
