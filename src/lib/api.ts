@@ -39,3 +39,16 @@ export function handle<A extends unknown[]>(fn: (...args: A) => Promise<Response
 }
 
 export const clean = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+const hits = new Map<string, number[]>();
+/** Simple per-IP limit per 10 minutes (per server instance) for sign-in style endpoints. */
+export function rateLimit(req: Request, bucket: string, max: number) {
+  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "local";
+  const k = `${bucket}|${ip}`;
+  const now = Date.now();
+  const list = (hits.get(k) ?? []).filter((t) => now - t < 600000);
+  if (list.length >= max) throw new HttpError(429, "Too many tries. Please wait a few minutes and try again.");
+  list.push(now);
+  hits.set(k, list);
+  if (hits.size > 5000) hits.clear();
+}

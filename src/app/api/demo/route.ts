@@ -1,7 +1,10 @@
 import { handle, json } from "@/lib/api";
-import { saveWorkspace } from "@/lib/session";
+import { startSession } from "@/lib/session";
+import { createDemo, pruneDemos } from "@/lib/workspace";
 
 export const POST = handle(async () => {
-  await saveWorkspace({ v: 1, mode: "demo", company: "Demo Chimney Co.", tz: "America/New_York", techs: {}, createdAt: Date.now() });
+  const ws = await createDemo();
+  await startSession(ws.id, null);
+  pruneDemos().catch(() => {});
   return json({ ok: true });
 });

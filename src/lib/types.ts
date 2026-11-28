@@ -105,25 +105,27 @@ export const DEFAULT_PREFS: Prefs = {
   duration: 90, horizonDays: 14, subBelow: 40, priority: "balanced", dayStart: 480, dayEnd: 1080, workDays: [1, 2, 3, 4, 5],
 };
 
-export type SubLead = { id: string; at: number; customer: string; phone: string; place: string; type: string; notes?: string; crmId?: string; reason: string };
+export type SubLeadStatus = "new" | "sent" | "done";
 
-export type WorkspaceMode = "demo" | "workiz";
+export type SubLead = {
+  id: string; createdAt: string; customer: string; phone: string; email?: string | null; address?: string | null;
+  type: string; duration?: number | null; notes?: string | null; reason?: string | null;
+  status: SubLeadStatus; sentTo?: string | null; sentAt?: string | null; crmId?: string | null;
+};
 
-export type TechOverride = { base?: Place | null; active?: boolean; dayStart?: number; dayEnd?: number };
+export type Subcontractor = { id: string; name: string; phone?: string | null; email?: string | null };
+
+/** Which system holds the schedule. "native" means Smart Dispatch itself is the CRM. */
+export type CrmKind = "native" | "workiz";
 
 export type Workspace = {
-  v: 1;
-  mode: WorkspaceMode;
+  id: string;
+  accountId: string | null;
+  crm: CrmKind;
+  /** Decrypted connector settings (API keys) for external CRMs. */
+  config: Record<string, string> | null;
+  isDemo: boolean;
   company: string;
   tz: string;
-  workiz?: { key: string; secret?: string; api: "v2" | "v1" };
-  techs: Record<string, TechOverride>;
-  prefs?: Partial<Prefs>;
-  /** Bookings made in demo mode (kept small, newest last). */
-  demoBookings?: Job[];
-  /** Leads passed to a sub-contractor (kept small, newest last). */
-  subLeads?: SubLead[];
-  /** Demo-mode moves of existing demo jobs (reschedules and route re-plans). */
-  demoEdits?: Record<string, { techId: string; day: string; start: number; end: number; window?: [number, number] }>;
-  createdAt: number;
+  prefs: Partial<Prefs>;
 };

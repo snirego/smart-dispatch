@@ -9,7 +9,7 @@ import { googleMapsUrl } from "./MapView";
 type RouteInfo = { drive: number; before: number; stops: number; order: string[]; arrive: Record<string, number> };
 type Data = { week: string; today: string; days: string[]; techs: Tech[]; jobs: Job[]; routes: Record<string, RouteInfo>; prefs: { windowLen: number; dayDriveLimit: number; jobsPerDay: number } };
 
-export default function Calendar() {
+export default function Calendar({ canSetStatus }: { canSetStatus: boolean }) {
   const [week, setWeek] = useState<string | null>(null);
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -42,7 +42,7 @@ export default function Calendar() {
       <div className="cal-top">
         <div>
           <h1>Calendar</h1>
-          <p className="muted small">{data ? `${total} appointment${total === 1 ? "" : "s"} this week · routes shown in driving order` : " "}</p>
+          <p className="muted small">{data ? `${total} appointment${total === 1 ? "" : "s"} this week · each technician gets a new route every day, shown in driving order` : " "}</p>
         </div>
         <div className="weeknav" aria-label="Change week">
           <button onClick={() => week && load(addDays(week, -7))} aria-label="Previous week">‹ Prev</button>
@@ -91,7 +91,7 @@ export default function Calendar() {
         </div>
       )}
 
-      {open && <Drawer job={open} tech={open.techId ? techById.get(open.techId) : undefined} data={data!} onClose={() => setOpen(null)} />}
+      {open && <Drawer job={open} tech={open.techId ? techById.get(open.techId) : undefined} data={data!} onClose={() => setOpen(null)} canSetStatus={canSetStatus} onChanged={() => { setOpen(null); load(week); }} />}
     </>
   );
 }
@@ -126,7 +126,7 @@ function Row({ t, data, weekJobs, weekDrive, onOpen }: { t: Tech; data: Data; we
               </div>
             )}
             {jobs.map((j) => (
-              <button key={j.id} className={`jb${j.source === "smart-dispatch" ? " mine" : ""}`} onClick={() => onOpen(j)}>
+              <button key={j.id} className={`jb${j.source === "smart-dispatch" ? " mine" : ""}${j.status === "done" ? " done" : ""}`} onClick={() => onOpen(j)}>
                 <b>{fmtTime(r?.arrive[j.id] ?? j.start)}</b>
                 <span>{j.customer}</span>
                 <span className="muted">{j.place?.label.split(",")[0] ?? "No address"}</span>
@@ -139,7 +139,13 @@ function Row({ t, data, weekJobs, weekDrive, onOpen }: { t: Tech; data: Data; we
   );
 }
 
-function Drawer({ job, tech, data, onClose }: { job: Job; tech?: Tech; data: Data; onClose: () => void }) {
+function Drawer({ job, tech, data, onClose, canSetStatus, onChanged }: { job: Job; tech?: Tech; data: Data; onClose: () => void; canSetStatus: boolean; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const setStatus = async (status: "done" | "canceled" | "scheduled", confirmText?: string) => {
+    if (confirmText && !window.confirm(confirmText)) return;
+    setBusy(true);
+    try { await api("/api/jobs", { method: "PATCH", body: { id: job.id, status } }); onChanged(); } catch (e) { window.alert((e as Error).message); setBusy(false); }
+  };
   const r = tech ? data.routes[`${tech.id}|${job.day}`] : undefined;
   const arrive = r?.arrive[job.id];
   const past = job.day < data.today;
@@ -159,11 +165,18 @@ function Drawer({ job, tech, data, onClose }: { job: Job; tech?: Tech; data: Dat
           <dt>Where</dt><dd>{job.place?.label ?? "No address"}</dd>
           <dt>Job</dt><dd>{job.type} · {fmtDuration(job.end - job.start)}</dd>
           {job.phone && <><dt>Phone</dt><dd><a href={`tel:${job.phone}`}>{job.phone}</a></dd></>}
-          <dt>Booked by</dt><dd>{job.source === "smart-dispatch" ? "Smart Dispatch" : "Workiz"}</dd>
+          {job.status === "done" && <><dt>Status</dt><dd>Done</dd></>}
+          {job.notes && <><dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{job.notes}</dd></>}
         </dl>
         {!past && job.place && <Link className="btn big block" href={moveHref}>Move appointment</Link>}
         {past && <p className="muted small">This appointment is in the past.</p>}
         <p className="muted small">Moving finds the best new time for this customer and re-plans both days' routes.</p>
+        {canSetStatus && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {job.status !== "done" ? <button className="btn ghost" disabled={busy} onClick={() => setStatus("done")}>Mark done</button> : <button className="btn ghost" disabled={busy} onClick={() => setStatus("scheduled")}>Not done yet</button>}
+            {!past && <button className="btn ghost" disabled={busy} style={{ color: "var(--bad)" }} onClick={() => setStatus("canceled", `Cancel ${job.customer}'s appointment? The route for that day will be re-planned.`)}>Cancel appointment</button>}
+          </div>
+        )}
       </aside>
     </div>
   );

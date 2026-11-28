@@ -17,7 +17,7 @@ export const POST = handle(async (req: Request) => {
   if (body.rescheduleJobId && !moving) throw new HttpError(404, "We couldn't find that appointment anymore. It may have been changed in Workiz.");
 
   const ready = snap.techs.filter((t) => t.active && t.base);
-  if (!ready.length) throw new HttpError(409, "Set where your technicians start their day first (Settings).", { needsSetup: true });
+  if (!ready.length) throw new HttpError(409, snap.techs.length ? "Set where your technicians start their day first (Settings)." : "Add your technicians first (Settings).", { needsSetup: true });
 
   const options = findOptions({
     techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin,
@@ -28,7 +28,7 @@ export const POST = handle(async (req: Request) => {
     ? { suggested: true, reason: `No technician has room in the next ${snap.prefs.horizonDays} days.` }
     : best.match < snap.prefs.subBelow
       ? { suggested: true, reason: `The best fit is only ${best.match}%: ${best.warnings[0] ?? "it's far from everyone's routes"}.` }
-      : { suggested: false, reason: "" };
+      : { suggested: false, reason: best ? `Sent by the office. Best fit was ${best.match}%.` : "" };
 
   return json({ place, duration, options, sub, moving: moving ? { id: moving.id, customer: moving.customer, techId: moving.techId, day: moving.day, start: moving.start } : null });
 });

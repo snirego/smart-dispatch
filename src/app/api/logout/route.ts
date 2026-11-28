@@ -1,4 +1,4 @@
 import { handle, json } from "@/lib/api";
-import { clearWorkspace } from "@/lib/session";
+import { endSession } from "@/lib/session";
 
-export const POST = handle(async () => { await clearWorkspace(); return json({ ok: true }); });
+export const POST = handle(async () => { await endSession(); return json({ ok: true }); });

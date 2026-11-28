@@ -1,28 +1,42 @@
 import { HttpError, clean, handle, json, readJson, requireWorkspace } from "@/lib/api";
 import { snapshot } from "@/lib/data";
 import { geocode } from "@/lib/geo";
-import { saveWorkspace } from "@/lib/session";
 import { isValidTz } from "@/lib/time";
-import { DEFAULT_PREFS, type Prefs } from "@/lib/types";
+import { DEFAULT_PREFS, type Place, type Prefs } from "@/lib/types";
+import { addTech, updateTech, updateWorkspace } from "@/lib/workspace";
 
 export const GET = handle(async () => {
   const ws = await requireWorkspace();
   const snap = await snapshot(ws);
   return json({
-    mode: ws.mode, company: ws.company, tz: ws.tz, prefs: snap.prefs, today: snap.today,
-    techs: snap.techs, subLeads: ws.subLeads ?? [], jobCount: snap.jobs.length,
+    crm: { kind: snap.adapter.kind, label: snap.adapter.label, managesTechs: snap.adapter.managesTechs, canSetStatus: snap.adapter.canSetStatus },
+    isDemo: ws.isDemo, hasAccount: !!ws.accountId, company: ws.company, tz: ws.tz, prefs: snap.prefs, today: snap.today,
+    techs: snap.techs.map((t) => ({ id: t.id, name: t.name, color: t.color, base: t.baseGuessed ? null : t.base, guessed: !!t.baseGuessed, active: t.active, phone: t.phone ?? "" })),
   });
 });
 
 const num = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : d; };
 
+async function placeFor(input: string): Promise<Place | null> {
+  const q = clean(input, 200);
+  if (!q) return null;
+  const p = await geocode(q);
+  if (!p) throw new HttpError(400, `We couldn't find "${q}". Try a zip code.`);
+  return { lat: +p.lat.toFixed(5), lng: +p.lng.toFixed(5), label: p.label, zip: p.zip, precision: p.precision };
+}
+
+type TechPatch = { name?: string; baseInput?: string; active?: boolean; removed?: boolean; phone?: string };
+
 export const PUT = handle(async (req: Request) => {
   const ws = await requireWorkspace();
-  const body = await readJson<{ prefs?: Partial<Prefs>; tz?: string; company?: string; techs?: Record<string, { baseInput?: string; active?: boolean }> }>(req);
+  const body = await readJson<{ prefs?: Partial<Prefs>; tz?: string; company?: string; addTechs?: TechPatch[]; techs?: Record<string, TechPatch> }>(req);
+
   if (body.prefs) {
     const p = { ...DEFAULT_PREFS, ...ws.prefs, ...body.prefs };
     const dayStart = num(p.dayStart, 0, 1380, DEFAULT_PREFS.dayStart);
-    ws.prefs = {
+    const workDays = Array.isArray(p.workDays) ? [...new Set(p.workDays.map(Number).filter((d) => d >= 0 && d <= 6))].sort() : DEFAULT_PREFS.workDays;
+    if (!workDays.length) throw new HttpError(400, "Pick at least one working day.");
+    await updateWorkspace(ws.id, { prefs: {
       legLimit: num(p.legLimit, 0, 500, DEFAULT_PREFS.legLimit),
       legUnit: (["min", "mi", "km"] as const).includes(p.legUnit) ? p.legUnit : "min",
       jobsPerDay: num(p.jobsPerDay, 0, 30, DEFAULT_PREFS.jobsPerDay),
@@ -36,25 +50,27 @@ export const PUT = handle(async (req: Request) => {
       priority: (["balanced", "soonest", "least-driving"] as const).includes(p.priority) ? p.priority : "balanced",
       dayStart,
       dayEnd: Math.max(dayStart + 60, num(p.dayEnd, 60, 1440, DEFAULT_PREFS.dayEnd)),
-      workDays: Array.isArray(p.workDays) ? [...new Set(p.workDays.map(Number).filter((d) => d >= 0 && d <= 6))].sort() : DEFAULT_PREFS.workDays,
-    };
-    if (!ws.prefs.workDays!.length) throw new HttpError(400, "Pick at least one working day.");
+      workDays,
+    } });
   }
-  if (body.tz) { if (!isValidTz(body.tz)) throw new HttpError(400, "That time zone isn't valid."); ws.tz = body.tz; }
-  if (body.company !== undefined) ws.company = clean(body.company, 80) || ws.company;
-  if (body.techs) {
-    for (const [id, t] of Object.entries(body.techs).slice(0, 60)) {
-      const o = (ws.techs[id] ??= {});
-      if (typeof t.active === "boolean") o.active = t.active;
-      if (t.baseInput !== undefined) {
-        const q = clean(t.baseInput, 200);
-        if (!q) { delete o.base; continue; }
-        const place = await geocode(q);
-        if (!place) throw new HttpError(400, `We couldn't find "${q}". Try a zip code.`);
-        o.base = place;
-      }
-    }
+  if (body.tz) { if (!isValidTz(body.tz)) throw new HttpError(400, "That time zone isn't valid."); await updateWorkspace(ws.id, { tz: body.tz }); }
+  if (body.company !== undefined && clean(body.company, 80)) await updateWorkspace(ws.id, { company: clean(body.company, 80) });
+
+  const managesTechs = ws.crm === "native";
+  for (const t of (body.addTechs ?? []).slice(0, 50)) {
+    if (!managesTechs) throw new HttpError(400, "Add technicians in your CRM. They'll show up here automatically.");
+    const name = clean(t.name, 60);
+    if (!name) throw new HttpError(400, "Every technician needs a name.");
+    await addTech(ws.id, { name, base: t.baseInput ? await placeFor(t.baseInput) : null, phone: clean(t.phone, 40) || null });
   }
-  await saveWorkspace(ws);
+  for (const [id, t] of Object.entries(body.techs ?? {}).slice(0, 100)) {
+    const patch: Parameters<typeof updateTech>[2] = {};
+    if (typeof t.active === "boolean") patch.active = t.active;
+    if (t.baseInput !== undefined) patch.base = await placeFor(t.baseInput);
+    if (t.phone !== undefined) patch.phone = clean(t.phone, 40) || null;
+    if (managesTechs && t.name !== undefined && clean(t.name, 60)) patch.name = clean(t.name, 60);
+    if (managesTechs && typeof t.removed === "boolean") patch.removed = t.removed;
+    await updateTech(ws.id, id, patch);
+  }
   return json({ ok: true });
 });

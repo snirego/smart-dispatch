@@ -1,0 +1,104 @@
+import "server-only";
+import postgres from "postgres";
+
+declare global { var __sd_sql: ReturnType<typeof postgres> | undefined; var __sd_migrated: Promise<void> | undefined; }
+
+function client() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not set");
+  const local = /localhost|127\.0\.0\.1|\.railway\.internal/.test(url);
+  return postgres(url, { max: 5, idle_timeout: 20, ssl: local ? false : "require", onnotice: () => {} });
+}
+
+const SCHEMA = /* sql */ `
+create table if not exists accounts (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique,
+  pw_hash text not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists workspaces (
+  id uuid primary key default gen_random_uuid(),
+  account_id uuid references accounts(id) on delete cascade,
+  crm text not null default 'native',
+  crm_config text,
+  is_demo boolean not null default false,
+  company text not null default 'My company',
+  tz text not null default 'America/New_York',
+  prefs jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  seen_at timestamptz not null default now()
+);
+create index if not exists workspaces_account on workspaces(account_id);
+create table if not exists techs (
+  id uuid primary key default gen_random_uuid(),
+  ws_id uuid not null references workspaces(id) on delete cascade,
+  ext_id text,
+  name text not null,
+  color text not null,
+  base jsonb,
+  active boolean not null default true,
+  phone text,
+  removed boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create unique index if not exists techs_ext on techs(ws_id, ext_id);
+create table if not exists jobs (
+  id uuid primary key default gen_random_uuid(),
+  ws_id uuid not null references workspaces(id) on delete cascade,
+  tech_id uuid references techs(id) on delete set null,
+  day text not null,
+  start_min int not null,
+  end_min int not null,
+  win_start int,
+  win_end int,
+  place jsonb,
+  customer text not null,
+  phone text,
+  email text,
+  address text,
+  type text not null default 'Job',
+  notes text,
+  status text not null default 'scheduled',
+  source text not null default 'smart-dispatch',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists jobs_ws_day on jobs(ws_id, day);
+create table if not exists sub_leads (
+  id uuid primary key default gen_random_uuid(),
+  ws_id uuid not null references workspaces(id) on delete cascade,
+  customer text not null,
+  phone text not null,
+  email text,
+  address text,
+  place jsonb,
+  type text not null default 'Job',
+  duration int,
+  notes text,
+  reason text,
+  status text not null default 'new',
+  sent_to text,
+  sent_at timestamptz,
+  crm_id text,
+  created_at timestamptz not null default now()
+);
+create index if not exists sub_leads_ws on sub_leads(ws_id, created_at desc);
+create table if not exists subcontractors (
+  id uuid primary key default gen_random_uuid(),
+  ws_id uuid not null references workspaces(id) on delete cascade,
+  name text not null,
+  phone text,
+  email text,
+  created_at timestamptz not null default now()
+);
+`;
+
+/** Shared connection, schema created on first use (idempotent). */
+export async function db() {
+  globalThis.__sd_sql ??= client();
+  const sql = globalThis.__sd_sql;
+  globalThis.__sd_migrated ??= sql.unsafe(SCHEMA).then(() => undefined).catch((e) => { globalThis.__sd_migrated = undefined; throw e; });
+  await globalThis.__sd_migrated;
+  return sql;
+}

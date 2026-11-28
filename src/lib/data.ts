@@ -1,59 +1,62 @@
 import "server-only";
-import { demoJobs, demoTechs } from "./demo";
+import { getAdapter } from "./adapters";
+import type { CrmAdapter } from "./adapters/types";
 import { centroid, zipPlace } from "./geo";
 import { addDays, nowInTz } from "./time";
 import { DEFAULT_PREFS, type Job, type Prefs, type Tech, type Workspace } from "./types";
-import * as wz from "./workiz";
-
-const PALETTE = ["#3B6FD4", "#8B5CF6", "#D97706", "#DB2777", "#0E9F6E", "#0891B2", "#DC2626", "#4F46E5", "#65A30D", "#C026D3", "#0F766E", "#B45309"];
+import { addTech, listTechRows } from "./workspace";
 
 export function prefsOf(ws: Workspace): Prefs {
   return { ...DEFAULT_PREFS, ...(ws.prefs ?? {}) };
 }
 
-export function today(ws: Workspace) { return nowInTz(ws.tz); }
+export type SnapTech = Tech & { extId: string; phone?: string | null; baseGuessed?: boolean };
 
-export type Snapshot = { techs: Tech[]; jobs: Job[]; prefs: Prefs; today: string; nowMin: number; wzTechs?: wz.WorkizTech[] };
+export type Snapshot = {
+  adapter: CrmAdapter;
+  techs: SnapTech[];
+  jobs: Job[];
+  prefs: Prefs;
+  today: string;
+  nowMin: number;
+};
 
-function applyOverrides(ws: Workspace, techs: Tech[], prefs: Prefs): Tech[] {
-  return techs.map((t) => {
-    const o = ws.techs[t.id] ?? {};
-    return {
-      ...t,
-      base: o.base !== undefined ? o.base : t.base,
-      active: o.active ?? t.active,
-      dayStart: o.dayStart ?? prefs.dayStart,
-      dayEnd: o.dayEnd ?? prefs.dayEnd,
-      workDays: prefs.workDays,
-    };
-  });
-}
-
-/** Everything the engine needs for a workspace: technicians, jobs in range, preferences. */
+/**
+ * Everything the engine needs, from whichever CRM the workspace uses. Job.techId is
+ * translated from the CRM's id to our technician id, so the engine never sees CRM ids.
+ */
 export async function snapshot(ws: Workspace, opts: { from?: string; to?: string; fresh?: boolean } = {}): Promise<Snapshot> {
+  const adapter = getAdapter(ws);
   const prefs = prefsOf(ws);
   const now = nowInTz(ws.tz);
   const from = opts.from ?? now.day;
   const to = opts.to ?? addDays(now.day, prefs.horizonDays);
 
-  if (ws.mode === "demo") {
-    const techs = applyOverrides(ws, demoTechs(), prefs);
-    let jobs = demoJobs(now.day).map((j) => (ws.demoEdits?.[j.id] ? { ...j, ...ws.demoEdits[j.id] } : j));
-    jobs = jobs.concat((ws.demoBookings ?? []).map((j) => (ws.demoEdits?.[j.id] ? { ...j, ...ws.demoEdits[j.id] } : j)));
-    jobs = jobs.filter((j) => j.day >= from && j.day <= to);
-    return { techs, jobs, prefs, today: now.day, nowMin: now.min };
-  }
+  const [crmTechs, rawJobs, rows] = await Promise.all([
+    adapter.listTechs(),
+    adapter.listJobs(from, to, { fresh: opts.fresh, tz: ws.tz }),
+    listTechRows(ws.id),
+  ]);
 
-  const creds = ws.workiz!;
-  const wzTechs = await wz.listTechs(creds);
-  const jobs = await wz.listJobs(creds, wzTechs, ws.tz, from, to, opts.fresh);
-  const techs: Tech[] = wzTechs.map((t, i) => {
-    // Until the office sets a start point, use the middle of the tech's own jobs.
-    const mine = jobs.filter((j) => j.techId === t.id && j.place).map((j) => j.place!);
-    const c = centroid(mine);
-    const fromAddr = t.address ? zipPlace(t.address.match(/\b\d{5}\b/)?.[0] ?? "") : null;
-    const base = fromAddr ?? (c ? { ...c, label: "Middle of their jobs", precision: "zip" as const } : null);
-    return { id: t.id, name: t.name, color: PALETTE[i % PALETTE.length], base, active: true, dayStart: prefs.dayStart, dayEnd: prefs.dayEnd, workDays: prefs.workDays };
-  });
-  return { techs: applyOverrides(ws, techs, prefs), jobs, prefs, today: now.day, nowMin: now.min, wzTechs };
+  const byExt = new Map(rows.map((r) => [r.ext_id ?? r.id, r]));
+  const techs: SnapTech[] = [];
+  for (const ct of crmTechs) {
+    let row = byExt.get(ct.extId);
+    // First time we see a CRM technician: remember them so the office can set a start point.
+    if (!row) { row = await addTech(ws.id, { name: ct.name, extId: ct.extId, base: ct.address ? zipPlace(ct.address.match(/\b\d{5}\b/)?.[0] ?? "") : null }); byExt.set(ct.extId, row); }
+    if (row.removed) continue;
+    let base = row.base, baseGuessed = false;
+    if (!base) {
+      // Until the office sets one, use the middle of the technician's own jobs.
+      const c = centroid(rawJobs.filter((j) => j.techId === ct.extId && j.place).map((j) => j.place!));
+      if (c) { base = { ...c, label: "Middle of their jobs", precision: "zip" }; baseGuessed = true; }
+    }
+    techs.push({
+      id: row.id, extId: ct.extId, name: ct.name, color: row.color, base, baseGuessed, active: row.active, phone: row.phone,
+      dayStart: prefs.dayStart, dayEnd: prefs.dayEnd, workDays: prefs.workDays,
+    });
+  }
+  const extToId = new Map(techs.map((t) => [t.extId, t.id]));
+  const jobs = rawJobs.map((j) => ({ ...j, techId: j.techId ? extToId.get(j.techId) ?? null : null }));
+  return { adapter, techs, jobs, prefs, today: now.day, nowMin: now.min };
 }

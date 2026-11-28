@@ -1,11 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { HttpError, clean, handle, json, readJson, requireWorkspace } from "@/lib/api";
 import { snapshot } from "@/lib/data";
 import { findOptions } from "@/lib/engine";
-import { saveWorkspace } from "@/lib/session";
 import { fmtDay, fmtWindow } from "@/lib/time";
-import type { Job, Place } from "@/lib/types";
-import * as wz from "@/lib/workiz";
+import type { Place } from "@/lib/types";
 
 type Body = {
   opId?: string;
@@ -21,7 +18,7 @@ export const POST = handle(async (req: Request) => {
   const ws = await requireWorkspace();
   const b = await readJson<Body>(req);
   const opId = clean(b.opId, 64);
-  const prior = opId ? done.get(opId) : undefined;
+  const prior = opId ? done.get(`${ws.id}|${opId}`) : undefined;
   if (prior && Date.now() - prior.at < 600000) return json(prior.body);
 
   const place = b.place;
@@ -40,60 +37,32 @@ export const POST = handle(async (req: Request) => {
   const moving = isMove ? snap.jobs.find((j) => j.id === b.rescheduleJobId) : undefined;
   if (isMove && !moving) throw new HttpError(404, "We couldn't find that appointment anymore.");
 
-  const same = findOptions({ techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin, prefs: snap.prefs, excludeJobId: moving?.id, onlyTechId: tech.id, onlyDay: b.day, limit: 50 });
-  const opt = same.find((o) => o.windowStart === Number(b.windowStart));
-  if (!opt) {
-    const fresh = findOptions({ techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin, prefs: snap.prefs, excludeJobId: moving?.id, limit: 6 });
-    throw new HttpError(409, "That time was just taken. Here are the best times now.", { options: fresh });
-  }
+  const base = { techs: snap.techs, jobs: snap.jobs, place, durationMin: duration, today: snap.today, nowMin: snap.nowMin, prefs: snap.prefs, excludeJobId: moving?.id };
+  const opt = findOptions({ ...base, onlyTechId: tech.id, onlyDay: b.day, limit: 50 }).find((o) => o.windowStart === Number(b.windowStart));
+  if (!opt) throw new HttpError(409, "That time was just taken. Here are the best times now.", { options: findOptions({ ...base, limit: 6 }) });
 
   const start = opt.windowStart, end = opt.windowStart + duration;
   const window: [number, number] = [opt.windowStart, opt.windowEnd];
-  const warnings: string[] = [];
-  let jobId: string;
+  let jobId: string, warnings: string[];
 
-  if (ws.mode === "demo") {
-    if (moving) {
-      jobId = moving.id;
-      ws.demoEdits = { ...ws.demoEdits, [moving.id]: { techId: tech.id, day: opt.day, start, end, window } };
-    } else {
-      jobId = `sd-${randomUUID().slice(0, 8)}`;
-      const job: Job = { id: jobId, techId: tech.id, day: opt.day, start, end, window, place: { lat: +place.lat.toFixed(5), lng: +place.lng.toFixed(5), label: clean(place.label, 60), precision: place.precision }, customer: name, type: clean(b.jobType, 30) || "Job", source: "smart-dispatch" };
-      ws.demoBookings = [...(ws.demoBookings ?? []), job];
-    }
-    await saveWorkspace(ws);
+  if (moving) {
+    const prev = snap.techs.find((t) => t.id === moving.techId);
+    jobId = moving.id;
+    ({ warnings } = await snap.adapter.moveJob(moving.id, { techExtId: tech.extId, techName: tech.name, prevTechExtId: prev?.extId ?? null, prevTechName: prev?.name, day: opt.day, start, end, window }));
   } else {
-    const creds = ws.workiz!;
-    const wzTech = snap.wzTechs!.find((t) => t.id === tech.id)!;
-    if (moving) {
-      jobId = moving.id;
-      await wz.updateJobTime(creds, jobId, opt.day, start, end);
-      if (moving.techId !== tech.id) {
-        await wz.assignTech(creds, jobId, wzTech).catch(() => warnings.push(`Please assign ${tech.name} to this job in Workiz.`));
-        const old = snap.wzTechs!.find((t) => t.id === moving.techId);
-        if (old) await wz.unassignTech(creds, jobId, old).catch(() => warnings.push(`Please remove ${old.name} from this job in Workiz.`));
-      }
-    } else {
-      const [first, ...rest] = name.split(/\s+/);
-      const addr = clean(b.customer?.address, 200) || place.label;
-      const m = addr.match(/^(.*?),\s*([^,]+),\s*([A-Za-z]{2})\s*(\d{5})?/);
-      jobId = await wz.createJob(creds, {
-        firstName: first, lastName: rest.join(" ") || "-", phone, email: clean(b.customer?.email, 120) || undefined,
-        address: m ? m[1] : addr, city: m ? m[2] : undefined, state: m ? m[3].toUpperCase() : undefined, zip: m?.[4] ?? place.zip,
-        day: opt.day, start, end, jobType: clean(b.jobType, 60) || undefined,
-        notes: [clean(b.customer?.notes, 1000), `Arrival window ${fmtWindow(opt.windowStart, opt.windowEnd)}. Booked by Smart Dispatch (${opt.match}% match).`].filter(Boolean).join("\n"),
-      });
-      await wz.assignTech(creds, jobId, wzTech).catch(() => warnings.push(`The job is in Workiz, but please assign ${tech.name} to it there.`));
-    }
-    wz.invalidateJobs(creds);
+    ({ id: jobId, warnings } = await snap.adapter.createJob({
+      techExtId: tech.extId, techName: tech.name, day: opt.day, start, end, window,
+      place: { lat: +place.lat.toFixed(5), lng: +place.lng.toFixed(5), label: clean(place.label, 120), zip: place.zip, precision: place.precision },
+      customer: name, phone, email: clean(b.customer?.email, 120) || undefined, address: clean(b.customer?.address, 200) || place.label,
+      jobType: clean(b.jobType, 60) || undefined, notes: clean(b.customer?.notes, 1000) || undefined, match: opt.match,
+    }));
   }
 
   const result = {
-    ok: true, jobId, warnings,
+    ok: true, jobId, warnings, crm: snap.adapter.label,
     summary: `${tech.name.split(" ")[0]}, ${fmtDay(opt.day, true)}, ${fmtWindow(opt.windowStart, opt.windowEnd)}`,
-    option: opt,
-    reordered: opt.changes.length,
+    option: opt, reordered: opt.changes.length,
   };
-  if (opId) { done.set(opId, { at: Date.now(), body: result }); if (done.size > 500) done.delete(done.keys().next().value!); }
+  if (opId) { done.set(`${ws.id}|${opId}`, { at: Date.now(), body: result }); if (done.size > 500) done.delete(done.keys().next().value!); }
   return json(result);
 });

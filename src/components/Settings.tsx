@@ -1,67 +1,110 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DAY_NAMES, fmtTime } from "@/lib/time";
-import type { Prefs, SubLead, Tech } from "@/lib/types";
+import type { Place, Prefs } from "@/lib/types";
 import { api, initials } from "./client";
 
-type WS = { mode: "demo" | "workiz"; company: string; tz: string; prefs: Prefs; techs: Tech[]; subLeads: SubLead[] };
+type T = { id: string; name: string; color: string; base: Place | null; guessed: boolean; active: boolean; phone: string };
+type WS = { crm: { kind: string; label: string; managesTechs: boolean }; isDemo: boolean; hasAccount: boolean; company: string; tz: string; prefs: Prefs; techs: T[] };
+type Edit = { name: string; base: string; phone: string; active: boolean; removed?: boolean };
 
 const HOURS = Array.from({ length: 33 }, (_, i) => 300 + i * 30); // 5 AM .. 9 PM
 
-export default function Settings({ welcome }: { welcome: boolean }) {
+export default function Settings({ welcome }: { welcome: string | null }) {
   const router = useRouter();
   const [ws, setWs] = useState<WS | null>(null);
   const [prefs, setPrefs] = useState<Prefs | null>(null);
-  const [bases, setBases] = useState<Record<string, string>>({});
-  const [active, setActive] = useState<Record<string, boolean>>({});
+  const [company, setCompany] = useState("");
+  const [edits, setEdits] = useState<Record<string, Edit>>({});
+  const [adds, setAdds] = useState<Edit[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const firstAdd = useRef<HTMLInputElement>(null);
 
   const load = async () => {
     try {
       const d = await api<WS>("/api/workspace");
-      setWs(d); setPrefs(d.prefs);
-      setBases(Object.fromEntries(d.techs.map((t) => [t.id, t.base && t.base.label !== "Middle of their jobs" ? t.base.label : ""])));
-      setActive(Object.fromEntries(d.techs.map((t) => [t.id, t.active])));
+      setWs(d); setPrefs(d.prefs); setCompany(d.company);
+      setEdits(Object.fromEntries(d.techs.map((t) => [t.id, { name: t.name, base: t.base?.label ?? "", phone: t.phone, active: t.active }])));
+      setAdds(d.crm.managesTechs && d.techs.length === 0 ? [{ name: "", base: "", phone: "", active: true }] : []);
     } catch (e) { setErr((e as Error).message); }
   };
   useEffect(() => { load(); }, []);
+  useEffect(() => { if (welcome === "crm" && adds.length) firstAdd.current?.focus(); }, [welcome, adds.length]);
 
   if (err) return <p className="err">{err}</p>;
   if (!ws || !prefs) return <div className="empty"><span className="spin" />Loading settings</div>;
 
   const set = <K extends keyof Prefs>(k: K, v: Prefs[K]) => { setPrefs({ ...prefs, [k]: v }); setMsg(null); };
-  const dirtyTechs = () => Object.fromEntries(ws.techs.map((t) => {
-    const was = t.base && t.base.label !== "Middle of their jobs" ? t.base.label : "";
-    const o: { baseInput?: string; active?: boolean } = {};
-    if ((bases[t.id] ?? "") !== was) o.baseInput = bases[t.id] ?? "";
-    if (active[t.id] !== t.active) o.active = active[t.id];
-    return [t.id, o];
-  }).filter(([, o]) => Object.keys(o).length));
+  const edit = (id: string, p: Partial<Edit>) => { setEdits({ ...edits, [id]: { ...edits[id], ...p } }); setMsg(null); };
 
   const save = async () => {
     setBusy(true); setMsg(null);
     try {
-      await api("/api/workspace", { method: "PUT", body: { prefs, techs: dirtyTechs() } });
+      const techs: Record<string, Record<string, unknown>> = {};
+      for (const t of ws.techs) {
+        const e = edits[t.id], o: Record<string, unknown> = {};
+        if (e.name !== t.name) o.name = e.name;
+        if (e.base !== (t.base?.label ?? "")) o.baseInput = e.base;
+        if (e.phone !== t.phone) o.phone = e.phone;
+        if (e.active !== t.active) o.active = e.active;
+        if (e.removed) o.removed = true;
+        if (Object.keys(o).length) techs[t.id] = o;
+      }
+      const addTechs = adds.filter((a) => a.name.trim()).map((a) => ({ name: a.name, baseInput: a.base, phone: a.phone }));
+      await api("/api/workspace", { method: "PUT", body: { prefs, company, techs, addTechs } });
       await load();
       setMsg({ ok: true, text: "Saved. New searches use these settings." });
+      router.refresh();
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }); } finally { setBusy(false); }
   };
 
-  const logout = async () => {
-    if (!window.confirm(ws.mode === "demo" ? "Leave the demo? Demo bookings will be cleared." : "Disconnect Workiz from Smart Dispatch on this computer?")) return;
-    await api("/api/logout", { method: "POST", body: {} });
-    router.push("/"); router.refresh();
-  };
-
-  const missingBase = ws.techs.filter((t) => active[t.id] && !bases[t.id] && !t.base);
+  const visible = ws.techs.filter((t) => !edits[t.id]?.removed);
+  const missingBase = visible.filter((t) => edits[t.id]?.active && !edits[t.id]?.base && !t.guessed);
 
   return (
     <div className="set">
       <h1>Settings</h1>
-      {welcome && <p className="ok">Connected to Workiz. We found {ws.techs.length} technician{ws.techs.length === 1 ? "" : "s"}. Check where each one starts the day, then press Save.</p>}
+      {welcome === "crm" && <p className="ok">Welcome! Add your technicians and where each one starts the day. Then press Save, and you're ready to book calls.</p>}
+      {welcome === "workiz" && <p className="ok">Connected to Workiz. We found {ws.techs.length} technician{ws.techs.length === 1 ? "" : "s"}. Check where each one starts the day, then press Save.</p>}
+
+      <section className="card sec" aria-labelledby="s-tech">
+        <h2 id="s-tech">Technicians</h2>
+        <p className="hint">
+          {ws.crm.managesTechs ? "Your team, and where each one starts the day. A zip code is enough." : `Your team comes from ${ws.crm.label}. Set where each one starts the day; until you do, we use the middle of their jobs.`}
+        </p>
+        {missingBase.length > 0 && <p className="note small">Set a start point for {missingBase.map((t) => t.name).join(", ")} so we can offer their times.</p>}
+        {visible.map((t) => {
+          const e = edits[t.id];
+          return (
+            <div className="techrow2" key={t.id}>
+              <span className="av" style={{ ["--tc" as string]: t.color }}>{initials(e.name || t.name)}</span>
+              {ws.crm.managesTechs
+                ? <input className="input" value={e.name} onChange={(ev) => edit(t.id, { name: ev.target.value })} aria-label="Name" />
+                : <b>{t.name}</b>}
+              <input className="input" value={e.base} onChange={(ev) => edit(t.id, { base: ev.target.value })} placeholder={t.guessed ? "Using the middle of their jobs" : "Start point: zip or address"} aria-label={`${t.name} starts from`} />
+              <input className="input" value={e.phone} onChange={(ev) => edit(t.id, { phone: ev.target.value })} placeholder="Mobile (optional)" inputMode="tel" aria-label={`${t.name} phone`} />
+              <label className="toggle"><input type="checkbox" checked={e.active} onChange={(ev) => edit(t.id, { active: ev.target.checked })} />Takes jobs</label>
+              {ws.crm.managesTechs && <button className="link small" style={{ color: "var(--muted)" }} onClick={() => { if (window.confirm(`Remove ${t.name}? Their booked jobs stay on the calendar without a technician.`)) edit(t.id, { removed: true }); }}>Remove</button>}
+            </div>
+          );
+        })}
+        {adds.map((a, i) => (
+          <div className="techrow2 adding" key={`a${i}`}>
+            <span className="av" style={{ ["--tc" as string]: "#8A9894" }}>{initials(a.name) || "+"}</span>
+            <input ref={i === 0 ? firstAdd : undefined} className="input" value={a.name} onChange={(ev) => setAdds(adds.map((x, j) => (j === i ? { ...x, name: ev.target.value } : x)))} placeholder="Name" aria-label="New technician name" />
+            <input className="input" value={a.base} onChange={(ev) => setAdds(adds.map((x, j) => (j === i ? { ...x, base: ev.target.value } : x)))} placeholder="Start point: zip or address" aria-label="New technician start point" />
+            <input className="input" value={a.phone} onChange={(ev) => setAdds(adds.map((x, j) => (j === i ? { ...x, phone: ev.target.value } : x)))} placeholder="Mobile (optional)" inputMode="tel" aria-label="New technician phone" />
+            <span />
+            <button className="link small" style={{ color: "var(--muted)" }} onClick={() => setAdds(adds.filter((_, j) => j !== i))}>Cancel</button>
+          </div>
+        ))}
+        {ws.crm.managesTechs && <div><button className="btn ghost" onClick={() => setAdds([...adds, { name: "", base: "", phone: "", active: true }])}>+ Add technician</button></div>}
+        {!ws.crm.managesTechs && visible.length === 0 && <p className="muted">No technicians found in {ws.crm.label}.</p>}
+      </section>
 
       <section className="card sec" aria-labelledby="s-pref">
         <h2 id="s-pref">Your preferences</h2>
@@ -69,9 +112,7 @@ export default function Settings({ welcome }: { welcome: boolean }) {
         <Pref title="Longest drive between two appointments" help="Back-to-back jobs farther apart than this score lower.">
           <div className="unit">
             <input className="input" type="number" min={0} value={prefs.legLimit} onChange={(e) => set("legLimit", Number(e.target.value))} aria-label="Longest drive between appointments" />
-            <select className="input" value={prefs.legUnit} onChange={(e) => set("legUnit", e.target.value as Prefs["legUnit"])} aria-label="Unit">
-              <option value="min">min</option><option value="mi">miles</option><option value="km">km</option>
-            </select>
+            <select className="input" value={prefs.legUnit} onChange={(e) => set("legUnit", e.target.value as Prefs["legUnit"])} aria-label="Unit"><option value="min">min</option><option value="mi">miles</option><option value="km">km</option></select>
           </div>
         </Pref>
         <Pref title="Most jobs per technician per day" help="Each job over this lowers the score.">
@@ -80,21 +121,19 @@ export default function Settings({ welcome }: { welcome: boolean }) {
         <Pref title="Most driving per technician per day" help="Counts the whole day, from home and back.">
           <div className="unit">
             <input className="input" type="number" min={0} step={0.5} value={prefs.dayDriveLimit / 60} onChange={(e) => set("dayDriveLimit", Math.round(Number(e.target.value) * 60))} aria-label="Most driving per day in hours" />
-            <span className="input" style={{ width: 96, flex: "none", border: 0, background: "transparent" }}>hours</span>
+            <span className="unit-label">hours</span>
           </div>
         </Pref>
         <Pref title="Farthest job from where the technician starts" help="Like a service area for each technician.">
           <div className="unit">
             <input className="input" type="number" min={0} value={prefs.radius} onChange={(e) => set("radius", Number(e.target.value))} aria-label="Farthest job" />
-            <select className="input" value={prefs.distUnit} onChange={(e) => set("distUnit", e.target.value as Prefs["distUnit"])} aria-label="Unit">
-              <option value="mi">miles</option><option value="km">km</option>
-            </select>
+            <select className="input" value={prefs.distUnit} onChange={(e) => set("distUnit", e.target.value as Prefs["distUnit"])} aria-label="Unit"><option value="mi">miles</option><option value="km">km</option></select>
           </div>
         </Pref>
         <Pref title="Suggest a sub-contractor below" help="When the best time scores lower than this, we suggest passing the lead on.">
           <div className="unit">
             <input className="input" type="number" min={0} max={95} value={prefs.subBelow} onChange={(e) => set("subBelow", Number(e.target.value))} aria-label="Sub-contractor threshold" />
-            <span className="input" style={{ width: 96, flex: "none", border: 0, background: "transparent" }}>% match</span>
+            <span className="unit-label">% match</span>
           </div>
         </Pref>
         <Pref title="When times are close, favor" help="Balanced works best for most companies.">
@@ -138,47 +177,29 @@ export default function Settings({ welcome }: { welcome: boolean }) {
         </Pref>
       </section>
 
-      <section className="card sec" aria-labelledby="s-tech">
-        <h2 id="s-tech">Technicians</h2>
-        <p className="hint">Where each technician starts the day. A zip code is enough.{ws.mode === "workiz" ? " Until you set one, we use the middle of their jobs." : ""}</p>
-        {missingBase.length > 0 && <p className="note small">Set a start point for {missingBase.map((t) => t.name).join(", ")} so we can offer their times.</p>}
-        {ws.techs.map((t) => (
-          <div className="techrow" key={t.id}>
-            <span className="av" style={{ ["--tc" as string]: t.color }}>{initials(t.name)}</span>
-            <b>{t.name}</b>
-            <input className="input" value={bases[t.id] ?? ""} onChange={(e) => { setBases({ ...bases, [t.id]: e.target.value }); setMsg(null); }} placeholder={t.base?.label === "Middle of their jobs" ? "Using the middle of their jobs" : "Zip code or address"} aria-label={`${t.name} starts from`} />
-            <label className="toggle"><input type="checkbox" checked={!!active[t.id]} onChange={(e) => { setActive({ ...active, [t.id]: e.target.checked }); setMsg(null); }} />Takes new jobs</label>
-          </div>
-        ))}
-      </section>
-
       <div className="card savebar">
         {msg && <span className={msg.ok ? "ok small" : "err small"} role="status" style={{ padding: "8px 12px" }}>{msg.text}</span>}
         <button className="btn big" onClick={save} disabled={busy}>{busy ? <><span className="spin" />Saving</> : "Save settings"}</button>
       </div>
 
-      <section className="card sec" aria-labelledby="s-sub">
-        <h2 id="s-sub">Sub-contractor leads</h2>
-        {ws.subLeads.length === 0 ? <p className="muted">None yet. When no technician fits a call, you can send it here from the booking screen.</p> : (
-          <div className="sublist">
-            {[...ws.subLeads].reverse().map((l) => (
-              <div className="row" key={l.id}>
-                <div>
-                  <b>{l.customer}</b> · <a href={`tel:${l.phone}`}>{l.phone}</a>
-                  <div className="muted small">{l.place} · {l.type} · {new Date(l.at).toLocaleDateString()}{l.crmId ? " · in Workiz" : ""}</div>
-                  {l.reason && <div className="small" style={{ color: "var(--warm)" }}>{l.reason}</div>}
-                </div>
-                <button className="btn ghost" onClick={async () => { await api(`/api/sub?id=${encodeURIComponent(l.id)}`, { method: "DELETE" }); load(); }}>Done</button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
       <section className="card sec" aria-labelledby="s-acc">
-        <h2 id="s-acc">Account</h2>
-        <p>{ws.mode === "demo" ? "You're using demo data with 30 Maryland jobs. Nothing is sent to Workiz." : <>Connected to Workiz as <b>{ws.company}</b>. Time zone: {ws.tz}.</>}</p>
-        <div><button className="btn ghost" onClick={logout}>{ws.mode === "demo" ? "Leave the demo" : "Disconnect Workiz"}</button></div>
+        <h2 id="s-acc">Company and CRM</h2>
+        <Pref title="Company name" help="Shown on messages to sub-contractors.">
+          <input className="input" value={company} onChange={(e) => { setCompany(e.target.value); setMsg(null); }} aria-label="Company name" />
+        </Pref>
+        <Pref title="Where your schedule lives" help={ws.crm.kind === "native" ? "Smart Dispatch is your CRM. Jobs and technicians are kept here." : `Bookings go straight into ${ws.crm.label}.`}>
+          {ws.isDemo ? <Link className="btn ghost" href="/signup">Create an account to connect a CRM</Link>
+            : ws.crm.kind === "native" ? <Link className="btn ghost" href="/connect">Connect Workiz instead</Link>
+            : <button className="btn ghost" onClick={async () => {
+              if (!window.confirm(`Disconnect ${ws.crm.label}? Smart Dispatch will become your CRM. Jobs already in ${ws.crm.label} stay there.`)) return;
+              await api("/api/connect", { method: "DELETE" }); await load(); router.refresh();
+            }}>Disconnect {ws.crm.label}</button>}
+        </Pref>
+        {ws.isDemo && (
+          <Pref title="Demo data" help="Put the 30 Maryland jobs back the way they started.">
+            <button className="btn ghost" onClick={async () => { if (!window.confirm("Reset the demo? Your demo bookings will be removed.")) return; await api("/api/demo/reset", { body: {} }); await load(); setMsg({ ok: true, text: "Demo data reset." }); }}>Reset demo data</button>
+          </Pref>
+        )}
       </section>
     </div>
   );

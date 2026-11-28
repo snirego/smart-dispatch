@@ -1,12 +1,14 @@
 import Link from "next/link";
 import ConnectForm from "@/components/ConnectForm";
+import { pageWorkspace } from "@/lib/page";
 
 export const metadata = { title: "Connect Workiz · Smart Dispatch" };
 
-export default function Connect() {
+export default async function Connect() {
+  await pageWorkspace();
   return (
     <div className="narrow">
-      <Link href="/" className="brand" style={{ marginBottom: 18 }}><img src="/icon.svg" alt="" />Smart Dispatch</Link>
+      <Link href="/dispatch" className="brand" style={{ marginBottom: 18 }}><img src="/icon.svg" alt="" />Smart Dispatch</Link>
       <div className="card">
         <h1 style={{ fontSize: 30 }}>Connect your Workiz</h1>
         <ol className="howto">
@@ -15,7 +17,7 @@ export default function Connect() {
           <li>Copy it and paste it below.</li>
         </ol>
         <ConnectForm />
-        <p className="muted small">Your key is encrypted and only used to read your schedule and add the jobs you book. You can disconnect any time in Settings.</p>
+        <p className="muted small">Your key is encrypted and only used to read your schedule and add the jobs you book. <Link href="/settings?welcome=crm">Skip, I'll use Smart Dispatch as my CRM</Link></p>
       </div>
     </div>
   );

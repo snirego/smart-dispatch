@@ -21,8 +21,8 @@ type Booked = { summary: string; warnings: string[]; option: Option; reordered: 
 
 const DURATIONS = [30, 60, 90, 120, 180, 240];
 
-export default function Dispatcher({ mode, defaultDuration, tryZips, move }: {
-  mode: "demo" | "workiz"; defaultDuration: number; tryZips: string[];
+export default function Dispatcher({ crm, isDemo, defaultDuration, tryZips, move }: {
+  crm: string; isDemo: boolean; defaultDuration: number; tryZips: string[];
   move?: { id: string; q: string; duration: number; customer: string };
 }) {
   const [query, setQuery] = useState(move?.q ?? "");
@@ -62,7 +62,7 @@ export default function Dispatcher({ mode, defaultDuration, tryZips, move }: {
   }, [opt]);
   const onRoad = useCallback((m: number | null) => setRoadMin(m), []);
 
-  if (booked) return <Success booked={booked} mode={mode} onNext={reset} moving={!!move} />;
+  if (booked) return <Success booked={booked} crm={crm} isDemo={isDemo} onNext={reset} moving={!!move} />;
 
   const shown = res ? res.options.slice(0, more ? 6 : 3) : [];
 
@@ -86,7 +86,7 @@ export default function Dispatcher({ mode, defaultDuration, tryZips, move }: {
           </select>
         </label>
         <button className="btn big" disabled={busy} style={{ height: 56 }}>{busy ? <><span className="spin" />Checking routes</> : "Find the best time"}</button>
-        {mode === "demo" && !res && (
+        {tryZips.length > 0 && !res && (
           <div className="tries"><span>Try a Maryland zip:</span>{tryZips.map((z) => <button type="button" key={z} onClick={() => { setQuery(z); search(z); }}>{z}</button>)}</div>
         )}
       </form>
@@ -285,15 +285,15 @@ function SubForm({ place, reason, onCancel, onDone }: { place: Place; reason: st
   );
 }
 
-function Success({ booked, mode, onNext, moving }: { booked: Booked; mode: "demo" | "workiz"; onNext: () => void; moving: boolean }) {
+function Success({ booked, crm, isDemo, onNext, moving }: { booked: Booked; crm: string; isDemo: boolean; onNext: () => void; moving: boolean }) {
   const o = booked.option;
   return (
     <div className="card success" role="status">
       <div className="tick" aria-hidden>✓</div>
       <h2>{booked.sub ? "Sent to a sub-contractor" : moving ? "Appointment moved" : "Booked"}</h2>
       <p style={{ fontSize: 19 }}>{booked.summary}</p>
-      {!booked.sub && <p className="muted">{mode === "demo" ? "Saved in the demo calendar." : "It's in Workiz now."}{booked.reordered ? ` The route that day was re-planned around it (${booked.reordered} stop${booked.reordered > 1 ? "s" : ""} re-ordered, all still inside their windows).` : ""}</p>}
-      {booked.sub && <p className="muted">You'll find it under Settings, Sub-contractor leads{mode === "workiz" ? ", and in Workiz as a lead" : ""}.</p>}
+      {!booked.sub && <p className="muted">{isDemo ? "Saved in the demo calendar." : crm ? `It's in ${crm} now.` : "It's on the calendar."}{booked.reordered ? ` The route that day was re-planned around it (${booked.reordered} stop${booked.reordered > 1 ? "s" : ""} re-ordered, all still inside their windows).` : ""}</p>}
+      {booked.sub && <p className="muted">You'll find it on the <Link href="/subcontractors">Sub-contractors</Link> page{crm ? `, and in ${crm} as a lead` : ""}, ready to send or export.</p>}
       {booked.warnings.map((w) => <p key={w} className="note">{w}</p>)}
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center", marginTop: 6 }}>
         <button className="btn big" onClick={onNext} autoFocus>Next call</button>
