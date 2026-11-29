@@ -138,6 +138,13 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
     } catch (e) { setToast((e as Error).message); } finally { setBusy(false); }
   };
 
+  const removeJob = async (j: PJob) => {
+    if (!(await confirmDialog({ title: `Remove ${j.customer}'s appointment?`, text: "The rest of the day is re-planned. This can't be undone here.", ok: "Remove", danger: true }))) return;
+    setBusy(true);
+    try { await api("/api/jobs", { method: "PATCH", body: { id: j.id, status: "canceled" } }); setToast(`${j.customer}'s appointment was removed.`); await load(); router.refresh(); }
+    catch (e) { setToast((e as Error).message); } finally { setBusy(false); }
+  };
+
   const go = (t: string, d: string) => router.push(`/route?tech=${encodeURIComponent(t)}&day=${d}`);
 
   if (err) return <p className="err" role="alert">{err} <Link href="/calendar">Back to the calendar</Link></p>;
@@ -207,7 +214,7 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
                 <SortableContext items={order} strategy={verticalListSortingStrategy}>
                   {stops.map((s, i) => (
-                    <StopRow key={s.id} job={byId.get(s.id)!} n={i + 1} day={data.day} win={s.window} c={check!.stops[i]} options={winOptions(s.window)}
+                    <StopRow key={s.id} job={byId.get(s.id)!} n={i + 1} day={data.day} onRemove={removeJob} win={s.window} c={check!.stops[i]} options={winOptions(s.window)}
                       onWindow={(v) => { const [a, b] = v.split("-").map(Number); const orig = byId.get(s.id)!.window; setWins((w) => { const n = { ...w }; if (orig[0] === a && orig[1] === b) delete n[s.id]; else n[s.id] = [a, b]; return n; }); }}
                       changed={!!wins[s.id]} />
                   ))}
@@ -245,7 +252,7 @@ export default function DayPlanner({ techId, day }: { techId: string; day: strin
   );
 }
 
-function StopRow({ job, n, day, win, c, options, onWindow, changed }: { job: PJob; n: number; day: string; win: [number, number]; c: StopCheck; options: { value: string; label: string }[]; onWindow: (v: string) => void; changed: boolean }) {
+function StopRow({ job, n, day, onRemove, win, c, options, onWindow, changed }: { job: PJob; n: number; day: string; onRemove: (j: PJob) => void; win: [number, number]; c: StopCheck; options: { value: string; label: string }[]; onWindow: (v: string) => void; changed: boolean }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: job.id });
   const style = { transform: CSS.Transform.toString(transform), transition };
   const late = c.late > GRACE;
@@ -265,6 +272,9 @@ function StopRow({ job, n, day, win, c, options, onWindow, changed }: { job: PJo
       <span className={`win-select${changed ? " changed" : ""}`}>
         <Select size="sm" aria-label={`${job.customer}'s window`} value={`${win[0]}-${win[1]}`} options={options} onChange={onWindow} />
       </span>
+      <button type="button" className="stop-x" onClick={() => onRemove(job)} aria-label={`Remove ${job.customer}'s appointment`} title="Remove appointment">
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+      </button>
     </li>
   );
 }

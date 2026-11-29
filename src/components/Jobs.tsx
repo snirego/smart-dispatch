@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { addDays, fmtDay, fmtDuration, fmtTime, fmtWindow } from "@/lib/time";
 import type { Job } from "@/lib/types";
 import { api } from "./client";
+import { alertDialog, confirmDialog } from "./ui/confirm";
 import { Button, Input, Segmented, Select } from "./ui";
 
 type Data = { today: string; from: string; to: string; crm: string; canSetStatus: boolean; techs: { id: string; name: string; color: string }[]; jobs: Job[] };
@@ -27,6 +28,12 @@ export default function Jobs() {
     try { setData(await api<Data>("/api/jobs")); } catch (e) { setErr((e as Error).message); }
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  const remove = async (j: Job) => {
+    if (!(await confirmDialog({ title: `Remove ${j.customer}'s appointment?`, text: `${fmtDay(j.day)}${j.window ? `, ${fmtWindow(j.window[0], j.window[1])}` : ""}. The technician's route that day is re-planned.${data?.crm && data.crm !== "Smart Dispatch" ? ` It is marked Canceled in ${data.crm}.` : ""}`, ok: "Remove", danger: true }))) return;
+    setData((d) => d && { ...d, jobs: d.jobs.filter((x) => x.id !== j.id) });
+    try { await api("/api/jobs", { method: "PATCH", body: { id: j.id, status: "canceled" } }); } catch (e) { alertDialog((e as Error).message); load(); }
+  };
 
   const name = useCallback((id: string | null) => data?.techs.find((t) => t.id === id)?.name ?? "Not assigned", [data]);
   const shown = useMemo(() => {
@@ -68,7 +75,7 @@ export default function Jobs() {
       <div className="card jt-wrap">
         {shown.length === 0 ? <div className="empty">{q ? "No jobs match your search." : "No jobs here yet."} <Link href="/dispatch">Book one</Link></div> : (
           <table className="jt">
-            <thead><tr><th>When</th><th>Customer</th><th>Where</th><th>Technician</th><th>Job</th></tr></thead>
+            <thead><tr><th>When</th><th>Customer</th><th>Where</th><th>Technician</th><th>Job</th>{data.canSetStatus && <th><span className="sr-only">Remove</span></th>}</tr></thead>
             <tbody>
               {shown.map((j) => {
                 const t = data.techs.find((x) => x.id === j.techId);
@@ -79,6 +86,7 @@ export default function Jobs() {
                     <td>{j.place?.label ?? <span className="muted">No address</span>}</td>
                     <td>{t ? <><span className="dotc" style={{ ["--tc" as string]: t.color }} />{t.name}</> : <span className="muted">Not assigned</span>}</td>
                     <td>{j.type}<small>{fmtDuration(j.end - j.start)}{j.status === "done" ? " · Done" : ""}</small></td>
+                    {data.canSetStatus && <td className="jt-act"><button className="btn ghost danger small" onClick={() => remove(j)} aria-label={`Remove ${j.customer}'s appointment`}>Remove</button></td>}
                   </tr>
                 );
               })}

@@ -448,12 +448,12 @@ textarea.input { resize: vertical; min-height: 70px; }
 .planner-sum em.good { color: var(--accent); } .planner-sum em.bad { color: var(--warm); }
 .planner-warn { margin: 12px 18px 0; padding: 10px 14px; border-radius: 12px; background: var(--bad-soft); color: var(--bad); font-size: 14px; }
 .plan-stops { list-style: none; margin: 0; padding: 8px 10px; display: grid; gap: 4px; }
-.plan-base { display: grid; grid-template-columns: 22px 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 8px; font-size: 14.5px; color: var(--muted); }
+.plan-base { display: grid; grid-template-columns: 22px 30px minmax(0, 1fr) auto 28px; gap: 10px; align-items: center; padding: 8px 8px; font-size: 14.5px; color: var(--muted); }
 .plan-base .dot { grid-column: 2; }
 .plan-base .dot.base, .plan-stop .dot { width: 26px; height: 26px; border-radius: 50%; border: 2.5px solid var(--tc); color: var(--tc); background: var(--surface); font-weight: 700; font-size: 12px; display: grid; place-items: center; }
 .plan-base .dot.base { border-radius: 7px; background: var(--tc); color: #fff; }
 .plan-base .t { font-size: 13px; }
-.plan-stop { display: grid; grid-template-columns: 22px 30px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 8px; border-radius: 12px; background: var(--surface); border: 1px solid transparent; position: relative; touch-action: manipulation; }
+.plan-stop { display: grid; grid-template-columns: 22px 30px minmax(0, 1fr) auto 28px; gap: 10px; align-items: center; padding: 10px 8px; border-radius: 12px; background: var(--surface); border: 1px solid transparent; position: relative; touch-action: manipulation; }
 .plan-stop:hover { background: var(--soft); }
 .plan-stop:hover .eta, .plan-stop:focus-within .eta { opacity: 1; transform: none; visibility: visible; transition-delay: .15s; }
 .plan-stop .eta { left: 70px; }
@@ -516,3 +516,8 @@ textarea.input { resize: vertical; min-height: 70px; }
 .totell__row .msg-act { min-width: 0; }
 .totell__row s { text-decoration-thickness: 1px; }
 .late-note .link { font-size: inherit; color: var(--bad); }
+.stop-x { width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; opacity: .55; transition: opacity .12s, background .12s, color .12s; }
+.plan-stop:hover .stop-x, .stop-x:focus-visible { opacity: 1; }
+.stop-x:hover { background: var(--bad-soft); color: var(--bad); }
+.jt-act { text-align: right; width: 1%; white-space: nowrap; }
+@media (hover: none) { .stop-x { opacity: 1; } }
